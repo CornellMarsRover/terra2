@@ -460,8 +460,9 @@ The simulation launch explicitly keeps `enable_drive_adapter=false`.
 - Validate the mock-to-real drive adapter and mux ownership on a secured rover
   test stand before enabling `enable_drive_adapter`; simulation never publishes
   `/cmd_vel/autonomy`.
-- Purple-clothing detection has not been implemented. The node may process any
-  visible person rather than only the astronaut.
+- Purple-clothing detection exists as `purple_core.py` with unit tests and a
+  Mac webcam demo (`purple_demo.py`), but it is not yet wired into the node, so
+  the node may still process any visible person rather than only the astronaut.
 - The current gestures use programmed body-keypoint rules; a custom trained
   gesture classifier has not been added yet.
 - The body-pose model locates wrists but not individual fingers, so detailed

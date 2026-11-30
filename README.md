@@ -321,6 +321,38 @@ python -m unittest discover -s tests -v
   `UNAVAILABLE` means no reliable measurement exists.
 - Bright, even lighting and a full-body view reduce landmark jitter.
 
+### Purple clothing check (astronaut vs. bystanders)
+
+[`purple_core.py`](./src/astronaut_autonomy/astronaut_autonomy/purple_core.py)
+measures what fraction of a person's torso (shoulders to hips) is purple, using
+HSV color so it tolerates shade and sun. A person counts as purple when that
+fraction is at least `0.4` (a starting guess, not yet tuned). It is **not yet
+wired into the ROS gesture node**, so the rover does not use it today.
+
+Run the unit tests (no camera needed) in Docker, from the repo root:
+
+```bash
+docker run --rm -v "$PWD/src/astronaut_autonomy":/pkg -w /pkg \
+  terra2-astronaut-humble:local \
+  bash -c "PYTHONPATH=/pkg python3 -m pytest test/test_purple_core.py -q"
+```
+
+(Build the image once first with `./scripts/astronaut_docker.sh build`.)
+
+Try it live on a Mac webcam (Docker cannot reach the camera, so use the same
+`.venv-gesture` as the gesture test):
+
+```bash
+source .venv-gesture/bin/activate
+python purple_demo.py                  # q quits; shows PURPLE / NOT PURPLE + %
+python purple_demo.py --image me.jpg   # test one photo instead
+python purple_demo.py --min-fraction 0.3
+```
+
+If the camera will not open, allow Terminal under System Settings > Privacy &
+Security > Camera. The purple hue range (`DEFAULT_HUE_RANGE` in `purple_core.py`)
+should be checked against the team's real shirt.
+
 ### Run the ROS 2 ZED integration on the rover
 
 The ROS implementation is in

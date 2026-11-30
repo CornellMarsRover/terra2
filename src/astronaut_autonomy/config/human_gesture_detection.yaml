@@ -15,3 +15,7 @@ human_gesture_detection:
     depth_smoothing_alpha: 0.35
     depth_stale_after_seconds: 0.60
     publish_debug_image: true
+    # Only treat people wearing purple as the astronaut. Off until the shirt
+    # color/threshold are verified on the real camera.
+    require_purple: false
+    purple_min_fraction: 0.40

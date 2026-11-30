@@ -34,6 +34,7 @@ from astronaut_autonomy.gesture_core import (
     GestureStabilizer,
     classify_pose,
 )
+from astronaut_autonomy.purple_core import is_purple_torso
 
 
 class HumanGestureDetectionNode(Node):
@@ -54,6 +55,9 @@ class HumanGestureDetectionNode(Node):
         self.declare_parameter("depth_smoothing_alpha", 0.35)
         self.declare_parameter("depth_stale_after_seconds", 0.60)
         self.declare_parameter("publish_debug_image", True)
+        # When true, only people whose torso is purple can be the astronaut.
+        self.declare_parameter("require_purple", False)
+        self.declare_parameter("purple_min_fraction", 0.40)
 
         model_path = str(self.get_parameter("model_path").value)
         image_topic = str(self.get_parameter("image_topic").value)
@@ -81,6 +85,12 @@ class HumanGestureDetectionNode(Node):
         self.publish_debug_image = bool(
             self.get_parameter("publish_debug_image").value
         )
+        self.require_purple = bool(self.get_parameter("require_purple").value)
+        self.purple_min_fraction = float(
+            self.get_parameter("purple_min_fraction").value
+        )
+        if not 0.0 <= self.purple_min_fraction <= 1.0:
+            raise ValueError("purple_min_fraction must be in [0, 1]")
 
         self.model = YOLO(model_path)
         self.bridge = CvBridge()
@@ -168,7 +178,9 @@ class HumanGestureDetectionNode(Node):
             )
             return
 
-        observation, target_pose = self._best_pose_and_gesture(results)
+        observation, target_pose = self._best_pose_and_gesture(
+            results, frame
+        )
         stable = self.stabilizer.update(observation)
         astronaut_detected = target_pose is not None
 
@@ -238,7 +250,7 @@ class HumanGestureDetectionNode(Node):
             )
             self._publish_debug_image(debug_frame, image_message)
 
-    def _best_pose_and_gesture(self, results):
+    def _best_pose_and_gesture(self, results, frame):
         best_gesture = GestureResult("NONE", 0.0)
         best_gesture_pose = None
         best_visible_pose = None
@@ -249,6 +261,14 @@ class HumanGestureDetectionNode(Node):
                 continue
             poses = result.keypoints.data.detach().cpu().numpy()
             for pose in poses:
+                # Bystanders are ignored entirely when purple is required.
+                if self.require_purple and not is_purple_torso(
+                    frame,
+                    pose,
+                    min_fraction=self.purple_min_fraction,
+                    min_keypoint_confidence=self.keypoint_threshold,
+                ):
+                    continue
                 visibility = self._torso_visibility(pose)
                 if visibility > best_visibility:
                     best_visibility = visibility

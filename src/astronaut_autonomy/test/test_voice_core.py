@@ -10,6 +10,7 @@ from astronaut_autonomy.voice_core import (
     VoiceRecognition,
     VoiceRecognitionError,
     VoskOfflineEngine,
+    command_phrases_for_wake_word,
     read_pcm16_wav,
     recognition_from_vosk_result,
 )
@@ -48,6 +49,31 @@ def write_marker_wav(path, marker):
 
 
 class VoiceCoreTests(unittest.TestCase):
+    def test_optional_wake_phrase_grammar(self):
+        optional = command_phrases_for_wake_word("Rover", False)
+        self.assertEqual(optional["follow"], "FOLLOW")
+        self.assertEqual(optional["rover follow"], "FOLLOW")
+
+        required = command_phrases_for_wake_word("Rover", True)
+        self.assertNotIn("follow", required)
+        result = recognition_from_vosk_result(
+            vosk_result("rover follow", 0.91),
+            0.70,
+            command_phrases=required,
+        )
+        self.assertEqual(result.command, "FOLLOW")
+        self.assertIsNone(
+            recognition_from_vosk_result(
+                vosk_result("follow", 0.99),
+                0.70,
+                command_phrases=required,
+            )
+        )
+
+    def test_required_wake_phrase_needs_text(self):
+        with self.assertRaisesRegex(ValueError, "nonempty"):
+            command_phrases_for_wake_word("", True)
+
     def test_all_five_commands_pass_through_wav_engine_boundary(self):
         engine = MarkerWavEngine()
         with tempfile.TemporaryDirectory() as directory:

@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import math
+import threading
+import time
 
 import cv2
 import message_filters
@@ -35,6 +37,13 @@ from astronaut_autonomy.gesture_core import (
     classify_pose,
 )
 from astronaut_autonomy.purple_core import is_purple_torso
+from astronaut_autonomy.perception_runtime import (
+    LatestSampleBuffer,
+    PerformanceWindow,
+    model_path_kind,
+    require_model_file,
+    result_is_fresh,
+)
 
 
 class HumanGestureDetectionNode(Node):
@@ -54,10 +63,20 @@ class HumanGestureDetectionNode(Node):
         self.declare_parameter("maximum_distance_m", 15.0)
         self.declare_parameter("depth_smoothing_alpha", 0.35)
         self.declare_parameter("depth_stale_after_seconds", 0.60)
-        self.declare_parameter("publish_debug_image", True)
         # When true, only people whose torso is purple can be the astronaut.
         self.declare_parameter("require_purple", False)
         self.declare_parameter("purple_min_fraction", 0.40)
+        self.declare_parameter("inference_rate_hz", 7.5)
+        self.declare_parameter("model_input_size", 640)
+        self.declare_parameter("inference_device", "")
+        self.declare_parameter("half_precision", False)
+        self.declare_parameter("maximum_pose_result_age_s", 0.75)
+        self.declare_parameter("camera_timeout_s", 0.75)
+        self.declare_parameter("depth_timeout_s", 0.75)
+        self.declare_parameter("freshness_check_rate_hz", 10.0)
+        self.declare_parameter("enable_performance_logging", False)
+        self.declare_parameter("metrics_interval_s", 10.0)
+        self.declare_parameter("publish_debug_image", False)
 
         model_path = str(self.get_parameter("model_path").value)
         image_topic = str(self.get_parameter("image_topic").value)
@@ -82,6 +101,27 @@ class HumanGestureDetectionNode(Node):
         self.maximum_distance_m = float(
             self.get_parameter("maximum_distance_m").value
         )
+        self.inference_rate_hz = float(
+            self.get_parameter("inference_rate_hz").value
+        )
+        self.model_input_size = int(
+            self.get_parameter("model_input_size").value
+        )
+        self.inference_device = str(
+            self.get_parameter("inference_device").value
+        ).strip()
+        self.half_precision = bool(
+            self.get_parameter("half_precision").value
+        )
+        self.maximum_pose_result_age_s = float(
+            self.get_parameter("maximum_pose_result_age_s").value
+        )
+        self.camera_timeout_s = float(
+            self.get_parameter("camera_timeout_s").value
+        )
+        self.depth_timeout_s = float(
+            self.get_parameter("depth_timeout_s").value
+        )
         self.publish_debug_image = bool(
             self.get_parameter("publish_debug_image").value
         )
@@ -91,8 +131,46 @@ class HumanGestureDetectionNode(Node):
         )
         if not 0.0 <= self.purple_min_fraction <= 1.0:
             raise ValueError("purple_min_fraction must be in [0, 1]")
+        self.enable_performance_logging = bool(
+            self.get_parameter("enable_performance_logging").value
+        )
+        self.metrics_interval_s = float(
+            self.get_parameter("metrics_interval_s").value
+        )
 
-        self.model = YOLO(model_path)
+        for name, value in (
+            ("inference_rate_hz", self.inference_rate_hz),
+            (
+                "freshness_check_rate_hz",
+                float(self.get_parameter("freshness_check_rate_hz").value),
+            ),
+            ("metrics_interval_s", self.metrics_interval_s),
+        ):
+            if not math.isfinite(value) or value <= 0.0:
+                raise ValueError(f"{name} must be finite and positive")
+        for name, value in (
+            ("maximum_pose_result_age_s", self.maximum_pose_result_age_s),
+            ("camera_timeout_s", self.camera_timeout_s),
+            ("depth_timeout_s", self.depth_timeout_s),
+        ):
+            if not math.isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be finite and nonnegative")
+        if self.model_input_size < 32:
+            raise ValueError("model_input_size must be at least 32 pixels")
+
+        try:
+            expanded_model_path = require_model_file(model_path)
+        except FileNotFoundError as exc:
+            raise RuntimeError(
+                f"YOLO pose {exc}. "
+                "Run ./run gesture-setup or set model_path."
+            ) from exc
+        try:
+            self.model = YOLO(str(expanded_model_path))
+        except Exception as exc:
+            raise RuntimeError(
+                f"YOLO pose model cannot be loaded: {expanded_model_path}: {exc}"
+            ) from exc
         self.bridge = CvBridge()
         self.stabilizer = GestureStabilizer(
             confirmation_frames=confirmation_frames,
@@ -107,6 +185,14 @@ class HumanGestureDetectionNode(Node):
             ),
         )
         self.last_logged_state = None
+        self.frame_buffer = LatestSampleBuffer()
+        self.performance = PerformanceWindow()
+        self.shutdown_event = threading.Event()
+        self.started_monotonic_s = time.monotonic()
+        self.last_image_monotonic_s = None
+        self.last_depth_monotonic_s = None
+        self.last_safety_reason = None
+        self._safety_lock = threading.Lock()
 
         self.gesture_publisher = self.create_publisher(
             String, "/autonomy/human_gesture", 10
@@ -139,6 +225,8 @@ class HumanGestureDetectionNode(Node):
             pointcloud_topic,
             qos_profile=qos_profile_sensor_data,
         )
+        self.image_subscriber.registerCallback(self._image_seen)
+        self.pointcloud_subscriber.registerCallback(self._depth_seen)
         self.synchronizer = message_filters.ApproximateTimeSynchronizer(
             [self.image_subscriber, self.pointcloud_subscriber],
             queue_size=sync_queue_size,
@@ -146,36 +234,116 @@ class HumanGestureDetectionNode(Node):
         )
         self.synchronizer.registerCallback(self.sensor_callback)
 
+        freshness_rate_hz = float(
+            self.get_parameter("freshness_check_rate_hz").value
+        )
+        self.freshness_timer = self.create_timer(
+            1.0 / freshness_rate_hz, self._check_sensor_freshness
+        )
+        if self.enable_performance_logging:
+            self.metrics_timer = self.create_timer(
+                self.metrics_interval_s, self._log_performance
+            )
+        self.inference_thread = threading.Thread(
+            target=self._inference_worker,
+            name="astronaut-pose-inference",
+            daemon=True,
+        )
+        self.inference_thread.start()
+
         self.get_logger().info(
             "Astronaut perception ready: "
-            f"model={model_path!r}, image={image_topic!r}, "
-            f"pointcloud={pointcloud_topic!r}"
+            f"model={str(expanded_model_path)!r} "
+            f"({model_path_kind(str(expanded_model_path))}), "
+            f"image={image_topic!r}, pointcloud={pointcloud_topic!r}, "
+            f"rate={self.inference_rate_hz:.1f} Hz, "
+            f"imgsz={self.model_input_size}, debug={self.publish_debug_image}"
         )
+
+    def _image_seen(self, _message: Image) -> None:
+        self.last_image_monotonic_s = time.monotonic()
+        self.performance.record_camera()
+
+    def _depth_seen(self, _message: PointCloud2) -> None:
+        self.last_depth_monotonic_s = time.monotonic()
+        self.performance.record_depth()
 
     def sensor_callback(
         self,
         image_message: Image,
         pointcloud_message: PointCloud2,
     ) -> None:
+        self.frame_buffer.put(
+            (image_message, pointcloud_message),
+            received_at_s=time.monotonic(),
+        )
+
+    def _inference_worker(self) -> None:
+        interval_s = 1.0 / self.inference_rate_hz
+        next_start_s = time.monotonic()
+        while not self.shutdown_event.is_set():
+            sample = self.frame_buffer.take(timeout_s=0.20)
+            if sample is None:
+                continue
+            wait_s = max(0.0, next_start_s - time.monotonic())
+            if self.shutdown_event.wait(wait_s):
+                return
+            # A newer synchronized pair may have arrived while throttling.
+            while True:
+                newer = self.frame_buffer.take(timeout_s=0.0)
+                if newer is None:
+                    break
+                sample = newer
+            started_s = time.monotonic()
+            next_start_s = started_s + interval_s
+            self._process_sample(sample.payload, sample.received_at_s, started_s)
+
+    def _process_sample(
+        self, payload, received_at_s: float, started_s: float
+    ) -> None:
+        image_message, pointcloud_message = payload
         try:
             frame = self.bridge.imgmsg_to_cv2(
                 image_message, desired_encoding="bgr8"
             )
         except CvBridgeError as exc:
             self.get_logger().error(f"CvBridge input error: {exc}")
+            self._publish_safety_stop("image_decode_failure")
             return
 
         try:
+            predict_options = {
+                "source": frame,
+                "conf": self.confidence_threshold,
+                "imgsz": self.model_input_size,
+                "verbose": False,
+            }
+            if self.inference_device:
+                predict_options["device"] = self.inference_device
+            if self.half_precision:
+                predict_options["half"] = True
             results = self.model.predict(
-                source=frame,
-                conf=self.confidence_threshold,
-                verbose=False,
+                **predict_options,
             )
         except Exception as exc:
             self.get_logger().error(
                 f"Gesture inference failed: {exc!r}",
                 throttle_duration_sec=2.0,
             )
+            self._publish_safety_stop("inference_failure")
+            return
+
+        completed_s = time.monotonic()
+        if not result_is_fresh(
+            received_at_s,
+            completed_s,
+            self.maximum_pose_result_age_s,
+        ):
+            self.get_logger().warning(
+                "Discarding stale pose inference result",
+                throttle_duration_sec=2.0,
+            )
+            self._publish_safety_stop("stale_pose_result")
             return
 
         observation, target_pose = self._best_pose_and_gesture(
@@ -224,6 +392,13 @@ class HumanGestureDetectionNode(Node):
             command,
             tracked,
         )
+        self.last_safety_reason = None
+        message_age_s = self._message_age_s(image_message)
+        self.performance.record_inference(
+            inference_s=completed_s - started_s,
+            command_latency_s=completed_s - received_at_s,
+            message_age_s=message_age_s,
+        )
 
         state = (stable.label, command, tracked.depth_status)
         if state != self.last_logged_state:
@@ -249,6 +424,84 @@ class HumanGestureDetectionNode(Node):
                 tracked.estimate,
             )
             self._publish_debug_image(debug_frame, image_message)
+
+    def _check_sensor_freshness(self) -> None:
+        now_s = time.monotonic()
+        uptime_s = now_s - self.started_monotonic_s
+        image_age = (
+            math.inf
+            if self.last_image_monotonic_s is None
+            else now_s - self.last_image_monotonic_s
+        )
+        depth_age = (
+            math.inf
+            if self.last_depth_monotonic_s is None
+            else now_s - self.last_depth_monotonic_s
+        )
+        reason = None
+        if uptime_s > self.camera_timeout_s and image_age > self.camera_timeout_s:
+            reason = "camera_timeout"
+        elif uptime_s > self.depth_timeout_s and depth_age > self.depth_timeout_s:
+            reason = "depth_timeout"
+        if reason is not None:
+            self._publish_safety_stop(reason)
+        elif self.last_safety_reason in ("camera_timeout", "depth_timeout"):
+            self.last_safety_reason = None
+
+    def _publish_safety_stop(self, reason: str) -> None:
+        with self._safety_lock:
+            if reason == self.last_safety_reason:
+                return
+            self.last_safety_reason = reason
+            self.stabilizer.reset()
+            message = AstronautCommand()
+            message.header.stamp = self.get_clock().now().to_msg()
+            message.header.frame_id = "astronaut_perception_watchdog"
+            message.gesture = "NONE"
+            message.command = "NONE"
+            message.confidence = 1.0
+            message.source = "GESTURE"
+            message.decision_reason = reason
+            message.safety_stop = True
+            message.astronaut_detected = False
+            message.distance_required = False
+            message.distance_valid = False
+            message.depth_status = "UNAVAILABLE"
+            message.distance_m = math.nan
+            message.direction = "UNKNOWN"
+            message.horizontal_angle_deg = math.nan
+            self.command_publisher.publish(message)
+            self.gesture_publisher.publish(String(data="NONE"))
+            self.confidence_publisher.publish(Float32(data=0.0))
+            self.get_logger().warning(
+                f"Perception safety stop: {reason}",
+                throttle_duration_sec=2.0,
+            )
+
+    def _log_performance(self) -> None:
+        _received, overwritten = self.frame_buffer.counters()
+        values = self.performance.snapshot(overwritten)
+        self.get_logger().info(
+            "Perception metrics: "
+            f"camera={values['camera_fps']:.1f} fps, "
+            f"depth={values['depth_fps']:.1f} fps, "
+            f"inference={values['inference_fps']:.1f} fps, "
+            f"inference={values['inference_ms']:.1f} ms, "
+            f"command={values['command_latency_ms']:.1f} ms, "
+            f"ROS age={values['message_age_ms']:.1f} ms, "
+            f"overwritten={values['overwritten_frames']}, "
+            f"CPU={values['cpu_percent_one_core']:.1f}%, "
+            f"RSS={values['rss_mib']:.1f} MiB"
+        )
+
+    def _message_age_s(self, message: Image) -> float:
+        stamp_s = (
+            float(message.header.stamp.sec)
+            + float(message.header.stamp.nanosec) / 1_000_000_000.0
+        )
+        if stamp_s <= 0.0:
+            return math.nan
+        return max(0.0, self.get_clock().now().nanoseconds / 1e9 - stamp_s)
 
     def _best_pose_and_gesture(self, results, frame):
         best_gesture = GestureResult("NONE", 0.0)
@@ -413,6 +666,13 @@ class HumanGestureDetectionNode(Node):
             self.debug_publisher.publish(output)
         except CvBridgeError as exc:
             self.get_logger().error(f"CvBridge output error: {exc}")
+
+    def destroy_node(self):
+        self.shutdown_event.set()
+        self.frame_buffer.close()
+        if hasattr(self, "inference_thread"):
+            self.inference_thread.join(timeout=2.0)
+        return super().destroy_node()
 
 
 def main(args=None):

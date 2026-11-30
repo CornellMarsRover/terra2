@@ -33,6 +33,23 @@ COMMAND_PHRASES = {
 }
 
 
+def command_phrases_for_wake_word(
+    wake_phrase: str = "",
+    require_wake_phrase: bool = False,
+) -> dict[str, str]:
+    """Build the tiny grammar, optionally requiring e.g. ``rover follow``."""
+    wake = normalize_transcript(wake_phrase)
+    if require_wake_phrase and not wake:
+        raise ValueError("require_wake_phrase needs a nonempty wake_phrase")
+    if not wake:
+        return dict(COMMAND_PHRASES)
+    prefixed = {
+        f"{wake} {phrase}": command
+        for phrase, command in COMMAND_PHRASES.items()
+    }
+    return prefixed if require_wake_phrase else {**COMMAND_PHRASES, **prefixed}
+
+
 class VoiceRecognitionError(RuntimeError):
     """Raised when an offline recognition engine cannot process audio."""
 
@@ -83,6 +100,7 @@ def recognition_from_vosk_result(
     payload: str | dict,
     minimum_confidence: float = 0.70,
     ambiguity_margin: float = 0.12,
+    command_phrases: dict[str, str] | None = None,
 ) -> VoiceRecognition | None:
     """Validate one final Vosk result and reject weak or ambiguous commands."""
     if not 0.0 <= minimum_confidence <= 1.0:
@@ -96,6 +114,7 @@ def recognition_from_vosk_result(
     if not isinstance(result, dict):
         return None
 
+    phrases = command_phrases or COMMAND_PHRASES
     alternatives = result.get("alternatives")
     candidates = alternatives if isinstance(alternatives, list) else [result]
     recognized = []
@@ -103,7 +122,7 @@ def recognition_from_vosk_result(
         if not isinstance(candidate, dict):
             continue
         transcript = normalize_transcript(candidate.get("text", ""))
-        command = COMMAND_PHRASES.get(transcript)
+        command = phrases.get(transcript)
         if command is None:
             continue
         recognized.append(
@@ -165,7 +184,11 @@ def read_pcm16_wav(path: str | Path, chunk_frames: int = 4000):
 class VoskOfflineEngine:
     """Small-vocabulary, CPU-only Vosk engine for WAV and microphone audio."""
 
-    def __init__(self, model_path: str | Path):
+    def __init__(
+        self,
+        model_path: str | Path,
+        command_phrases: dict[str, str] | None = None,
+    ):
         self.model_path = Path(model_path).expanduser()
         if not self.model_path.is_dir():
             raise VoiceRecognitionError(
@@ -182,9 +205,10 @@ class VoskOfflineEngine:
         self._model = Model(str(self.model_path))
         self._recognizer = None
         self._sample_rate = None
+        self._command_phrases = command_phrases or dict(COMMAND_PHRASES)
 
     def _new_recognizer(self, sample_rate: int):
-        grammar = json.dumps([*COMMAND_PHRASES.keys(), "[unk]"])
+        grammar = json.dumps([*self._command_phrases.keys(), "[unk]"])
         recognizer = self._recognizer_class(
             self._model,
             float(sample_rate),
@@ -217,6 +241,7 @@ class VoskOfflineEngine:
             self._recognizer.Result(),
             minimum_confidence,
             ambiguity_margin,
+            self._command_phrases,
         )
 
     def recognize_wav(
@@ -235,6 +260,7 @@ class VoskOfflineEngine:
                     recognizer.Result(),
                     minimum_confidence,
                     ambiguity_margin,
+                    self._command_phrases,
                 )
                 if recognition is not None:
                     results.append(recognition)
@@ -242,6 +268,7 @@ class VoskOfflineEngine:
             recognizer.FinalResult(),
             minimum_confidence,
             ambiguity_margin,
+            self._command_phrases,
         )
         if final is not None:
             results.append(final)

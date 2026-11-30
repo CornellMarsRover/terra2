@@ -59,6 +59,59 @@ def stopped_command(reason: str) -> VelocityCommand:
     return VelocityCommand(reason=reason)
 
 
+class MotionAuthorizationGate:
+    """Final fail-closed check immediately before publishing rover motion."""
+
+    MOVING_STATES = frozenset(("FOLLOWING", "COMING"))
+
+    def __init__(self, perception_timeout_s: float):
+        if not math.isfinite(perception_timeout_s) or perception_timeout_s <= 0.0:
+            raise ValueError("perception timeout must be finite and positive")
+        self.perception_timeout_s = float(perception_timeout_s)
+        self._authorized = False
+        self._observed_at_s = -math.inf
+
+    def observe(
+        self,
+        *,
+        valid_target: bool,
+        safety_stop: bool,
+        observed_at_s: float,
+    ) -> None:
+        if not math.isfinite(observed_at_s):
+            self.revoke()
+            return
+        self._observed_at_s = float(observed_at_s)
+        self._authorized = bool(valid_target and not safety_stop)
+
+    def revoke(self) -> None:
+        self._authorized = False
+        self._observed_at_s = -math.inf
+
+    def filter(
+        self,
+        command: VelocityCommand,
+        *,
+        now_s: float,
+        mission_state: str,
+        emergency_stop: bool,
+    ) -> VelocityCommand:
+        """Return zero unless this proposal has fresh localization authority."""
+        if command.stopped:
+            return command
+        if emergency_stop:
+            return stopped_command("emergency_stop_gate")
+        if str(mission_state).upper() not in self.MOVING_STATES:
+            return stopped_command("mission_state_gate")
+        if not math.isfinite(now_s) or not self._authorized:
+            return stopped_command("invalid_perception_gate")
+        age_s = now_s - self._observed_at_s
+        if age_s < 0.0 or age_s > self.perception_timeout_s:
+            self._authorized = False
+            return stopped_command("stale_perception_gate")
+        return command
+
+
 def tracking_velocity(
     distance_m: float,
     bearing_deg: float,

@@ -16,7 +16,11 @@ from astronaut_autonomy.mission_core import (
     MissionConfig,
     PerceptionSample,
 )
-from astronaut_autonomy.tracking_control import TrackingConfig, VelocityCommand
+from astronaut_autonomy.tracking_control import (
+    MotionAuthorizationGate,
+    TrackingConfig,
+    VelocityCommand,
+)
 
 
 class AstronautMissionNode(Node):
@@ -71,6 +75,9 @@ class AstronautMissionNode(Node):
         self.mission = AstronautMissionStateMachine(
             mission_config=mission_config,
             tracking_config=tracking_config,
+        )
+        self.motion_gate = MotionAuthorizationGate(
+            mission_config.perception_timeout_s
         )
         self.emergency_stop = False
         self.last_state_report = None
@@ -173,7 +180,16 @@ class AstronautMissionNode(Node):
             decision_reason=message.decision_reason,
             safety_stop=bool(message.safety_stop),
         )
-        accepted = self.mission.observe_perception(sample, self._now_s())
+        now_s = self._now_s()
+        # Update the independent output latch even when the state machine
+        # rejects a command for sequence/debounce reasons. Localization safety
+        # must never depend on whether a mission transition was accepted.
+        self.motion_gate.observe(
+            valid_target=sample.valid_target,
+            safety_stop=sample.safety_stop,
+            observed_at_s=now_s,
+        )
+        accepted = self.mission.observe_perception(sample, now_s)
         if (
             accepted and self.mission.state.value == "STAYING"
         ) or not sample.valid_target:
@@ -184,6 +200,7 @@ class AstronautMissionNode(Node):
     def _estop_callback(self, message: Bool) -> None:
         self.emergency_stop = bool(message.data)
         if self.emergency_stop:
+            self.motion_gate.revoke()
             # Publish an immediate zero in addition to the drive mux's own
             # independently enforced emergency stop.
             self._publish_drive(VelocityCommand(reason="emergency_stop"))
@@ -225,6 +242,12 @@ class AstronautMissionNode(Node):
             self.last_state_report = report
 
     def _publish_drive(self, velocity: VelocityCommand) -> None:
+        velocity = self.motion_gate.filter(
+            velocity,
+            now_s=self._now_s(),
+            mission_state=self.mission.state.value,
+            emergency_stop=self.emergency_stop,
+        )
         message = DriveCommand(
             vx=float(velocity.linear_x),
             vy=0.0,

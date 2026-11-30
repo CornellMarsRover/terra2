@@ -35,6 +35,125 @@ simulation report. See
 [`src/astronaut_autonomy/README.md`](./src/astronaut_autonomy/README.md) for
 architecture, topic inspection, configuration, and remaining hardware tests.
 
+## Jetson/ZED Astronaut Autonomy Quick Start
+
+For complete first-time installation and troubleshooting, use
+[`JETSON_ZED_SETUP.md`](./JETSON_ZED_SETUP.md). The short version below assumes
+the matching ZED SDK, its `pyzed` binding, ROS 2 Humble, and NVIDIA-compatible
+PyTorch are already installed on the Jetson.
+
+Update the branch and install the application dependencies:
+
+```bash
+git switch autonomy_fall2026
+git pull --ff-only origin autonomy_fall2026
+source /opt/ros/humble/setup.bash
+./run setup
+./run gesture-setup
+./run voice-setup
+```
+
+Build only the ZED and astronaut packages plus their dependencies:
+
+```bash
+colcon build --symlink-install \
+  --packages-up-to cmr_zed astronaut_autonomy
+source install/setup.bash
+```
+
+Validate ROS, CUDA, models, camera topic configuration, and the FIFINE input:
+
+```bash
+./run jetson-check \
+  --voice-model "$(pwd)/models/vosk-model-small-en-us-0.15" \
+  --audio-device FIFINE
+```
+
+Find and test the FIFINE K031B USB receiver:
+
+```bash
+lsusb
+arecord -l
+python3 -m sounddevice
+arecord -f S16_LE -r 16000 -c 1 -d 5 /tmp/fifine-test.wav
+aplay /tmp/fifine-test.wav
+```
+
+Run the system in three terminals. Physical drive output remains disabled.
+
+```bash
+# Terminal 1: ZED image and organized point cloud
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+ros2 run cmr_zed threaded
+```
+
+```bash
+# Terminal 2: lightweight pose recognition; omit debug-image rendering
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+./run gesture
+```
+
+```bash
+# Terminal 3: command fusion, mission control, and offline voice fallback
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+./run astronaut-mission \
+  enable_voice:=true \
+  voice_model_path:="$(pwd)/models/vosk-model-small-en-us-0.15" \
+  voice_audio_device:="FIFINE"
+```
+
+The production voice node selects the FIFINE receiver by an unambiguous name
+substring, captures mono PCM16 at 16 kHz when supported (otherwise the
+receiver's native rate), applies a
+small configurable gain, and reports its input level on
+`/autonomy/astronaut/voice_status`. It drops audio older than 0.5 seconds rather
+than allowing a delayed phrase to become a fresh rover command, and retries the
+USB device every two seconds after a disconnect. These operations are
+vectorized and use the small constrained Vosk grammar; they do not add another
+neural model.
+
+For noisy competition environments, optionally require a wake phrase:
+
+```bash
+./run astronaut-mission \
+  enable_voice:=true \
+  voice_model_path:="$(pwd)/models/vosk-model-small-en-us-0.15" \
+  voice_audio_device:="FIFINE" \
+  voice_wake_phrase:="rover" \
+  voice_require_wake_phrase:=true
+```
+
+This accepts phrases such as `rover follow` and rejects an isolated `follow`.
+The wake phrase is a grammar constraint, not a second always-running wake-word
+model, so its CPU and memory cost is negligible. To adjust a quiet receiver,
+set `voice_input_gain:=2.0`; reduce it if the status reports `CLIPPING`.
+
+Collect real microphone samples on the Jetson before field use:
+
+```bash
+./run voice-record --audio-device FIFINE --output voice_samples/quiet
+./run voice-record --audio-device FIFINE --output voice_samples/motor_noise \
+  --wake-phrase rover
+```
+
+The recorder creates labeled mono PCM16 WAV files for all five commands. Test
+multiple speakers, distances, wind, and rover motor noise. Do not claim speech
+accuracy from the deterministic unit tests, and do not commit private recordings.
+
+If `FIFINE` does not match the receiver name printed by
+`python3 -m sounddevice`, use its exact name or numeric input index. The system
+uses the nano pose model and small constrained-vocabulary Vosk model; do not
+replace either with a larger model without measuring Jetson memory, latency,
+temperature, and frame rate.
+
+The gesture node defaults to a latest-frame-only 7.5 FPS worker at 640-pixel
+model input, with debug-image publishing off. Use `./run jetson-benchmark 60`
+while the real nodes are running to capture ROS rates, process load, and
+`tegrastats`; no real Jetson performance result is claimed by the repository.
+
 ## Mac/ZED Astronaut Gesture Test
 
 [`gesture_test.py`](./gesture_test.py) is a standalone, perception-only
@@ -398,7 +517,10 @@ and any confident cross-modal conflict produces a tagged immediate safety hold.
 FOLLOW and COME still require fresh ZED target localization. FETCH recognition
 is intentionally independent of astronaut depth because the arm must localize
 the nearby hammer separately. See `src/astronaut_autonomy/README.md` for WAV
-mode, configuration, and tests.
+mode, configuration, and tests. A final fail-closed motion gate independently
+forces zero output for invalid/stale localization, STAY, communication timeout,
+or emergency stop; the ROS integration test enforces a 0.30-second maximum
+perception-to-stop deadline.
 
 In another sourced ROS terminal, inspect the combined output:
 

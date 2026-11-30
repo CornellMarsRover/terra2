@@ -294,6 +294,15 @@ class GestureStabilizer:
         self._candidate_detail = ""
         self._candidate_count = 0
 
+    def reset(self) -> GestureResult:
+        """Immediately clear a held pose after a sensor/runtime failure."""
+        self.stable = GestureResult("NONE", 0.0)
+        self._candidate = "NONE"
+        self._candidate_confidence = 0.0
+        self._candidate_detail = ""
+        self._candidate_count = 0
+        return self.stable
+
     def update(self, observation: GestureResult) -> GestureResult:
         if observation.label == self.stable.label:
             self._candidate = observation.label

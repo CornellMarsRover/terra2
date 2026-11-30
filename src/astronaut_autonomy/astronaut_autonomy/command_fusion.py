@@ -141,6 +141,19 @@ class CommandFusion:
         )
         perception = self._fresh_perception(now_s)
 
+        # A fresh perception watchdog fault is an explicit hold, not an
+        # ordinary NONE observation. This immediately revokes motion even if
+        # a voice command is still within its longer freshness window.
+        if perception is not None and perception.safety_stop:
+            return self._decision(
+                "STAY",
+                1.0,
+                "FUSION",
+                perception.decision_reason or "perception_safety_stop",
+                perception,
+                safety_stop=True,
+            )
+
         if gesture is not None and voice is not None:
             if gesture.command == voice.command:
                 return self._decision(

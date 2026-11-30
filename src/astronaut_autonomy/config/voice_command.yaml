@@ -6,8 +6,21 @@ astronaut_voice_command:
     input_mode: "microphone"
     wav_file: ""
     audio_device: ""
-    sample_rate: 16000
+    # 0 prefers 16000 Hz and falls back to USB native (commonly 48000 Hz).
+    sample_rate: 0
+    audio_block_duration_ms: 50.0
+    input_gain: 1.75
+    maximum_audio_age_s: 0.50
+    audio_queue_capacity: 24
+    reconnect_interval_s: 2.0
+    level_status_interval_s: 2.0
+    # Set wake_phrase to "rover" and require_wake_phrase to true to accept
+    # only phrases such as "rover follow". Empty/false preserves five words.
+    wake_phrase: ""
+    require_wake_phrase: false
     minimum_confidence: 0.70
     ambiguity_margin: 0.12
     duplicate_cooldown_s: 1.50
     wav_publish_interval_s: 1.0
+    enable_performance_logging: false
+    metrics_interval_s: 10.0

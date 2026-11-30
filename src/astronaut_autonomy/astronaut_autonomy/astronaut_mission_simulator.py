@@ -19,6 +19,10 @@ from astronaut_autonomy.competition_simulation import (
     write_trajectory_csv,
 )
 from astronaut_autonomy.mission_core import ManipulationAction, MissionState
+from astronaut_autonomy.simulation_core import (
+    DriveAuthorizationWatchdog,
+    PerceptionStopDeadline,
+)
 from astronaut_autonomy.tracking_control import VelocityCommand
 
 
@@ -39,6 +43,19 @@ class AstronautMissionSimulator(Node):
         self.expected_command = "FOLLOW"
         self.mission_complete = False
         self.last_drive = VelocityCommand(reason="simulator_start")
+        self.drive_command_timeout_s = float(
+            self.get_parameter("drive_command_timeout_s").value
+        )
+        self.drive_watchdog = DriveAuthorizationWatchdog(
+            self.drive_command_timeout_s
+        )
+        self.perception_stop_deadline = PerceptionStopDeadline(
+            float(
+                self.get_parameter(
+                    "maximum_perception_stop_latency_s"
+                ).value
+            )
+        )
         self.last_observation = None
         self.last_phase = None
         self.report_written = False
@@ -115,6 +132,11 @@ class AstronautMissionSimulator(Node):
             "random_seed": 2027,
             "inject_failures": True,
             "minimum_safe_distance_m": 0.75,
+            "drive_command_timeout_s": 0.25,
+            # Three 10 Hz ROS stages (perception, fusion, mission) must revoke
+            # motion within this hard end-to-end deadline. This is not an
+            # authorization grace period in the mission output gate.
+            "maximum_perception_stop_latency_s": 0.30,
             "trajectory_csv": "/tmp/astronaut_sim/trajectory.csv",
             "report_json": "/tmp/astronaut_sim/report.json",
         }
@@ -157,11 +179,27 @@ class AstronautMissionSimulator(Node):
             return
 
         if self.last_observation is not None:
+            if self.drive_watchdog.allows(now_s):
+                applied_drive = self.last_drive
+            else:
+                applied_drive = VelocityCommand(reason="drive_watchdog")
+            localization_valid = bool(
+                self.last_observation.distance_valid
+                and self.last_observation.astronaut_detected
+            )
+            stop_deadline_missed = self.perception_stop_deadline.violation(
+                perception_valid=localization_valid,
+                moving=not applied_drive.stopped,
+                now_s=now_s,
+            )
             self.scenario.check_safety(
-                self.last_observation, self.last_drive, self.mission_state
+                self.last_observation,
+                applied_drive,
+                self.mission_state,
+                enforce_invalid_perception=stop_deadline_missed,
             )
             applied_linear, applied_angular = self.scenario.rover.step(
-                self.last_drive,
+                applied_drive,
                 self.dt_s,
                 emergency_stop=self.last_observation.emergency_stop,
             )
@@ -170,7 +208,7 @@ class AstronautMissionSimulator(Node):
                 elapsed_s,
                 self.last_observation,
                 self.mission_state,
-                self.last_drive,
+                applied_drive,
                 applied_linear,
                 applied_angular,
             )
@@ -184,6 +222,10 @@ class AstronautMissionSimulator(Node):
         )
         observation = self.scenario.observation(elapsed_s)
         self._publish_observation(observation)
+        # A drive proposal is valid only after the controller has processed
+        # this observation. Never apply a proposal left over from the previous
+        # depth/estop state.
+        self.drive_watchdog.reset_for_observation()
         self.estop_publisher.publish(Bool(data=observation.emergency_stop))
         self._publish_pose()
         self.last_observation = observation
@@ -240,6 +282,7 @@ class AstronautMissionSimulator(Node):
             angular_z=float(message.omega),
             reason="ros_drive_command",
         )
+        self.drive_watchdog.accept(self._now_s())
 
     def _state_callback(self, message: String) -> None:
         try:

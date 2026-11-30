@@ -8,6 +8,7 @@ Usage: ./run MODE
   setup       Install ROS package dependencies
   gesture-setup  Install Ultralytics and download the pose model
   voice-setup  Install offline Vosk and microphone dependencies
+  voice-record  Record labeled FIFINE WAV samples for field validation
   build       Build driving and autonomy packages
   teleop      Start controller receiver and rover drive hardware
   controller  Send input; add `setup` once on the laptop
@@ -16,6 +17,8 @@ Usage: ./run MODE
   astronaut-mission  Start the safe-by-default astronaut mission node
   astronaut-sim  Run the hardware-free astronaut mission simulation
   astronaut-pure-sim  Run the closed-loop mission without ROS or hardware
+  jetson-check  Validate Jetson/ROS/models/camera/microphone configuration
+  jetson-benchmark  Capture ROS rates, process load, tegrastats, and thermals
   sim         Start autonomy with simulated sensor inputs
   test        Run focused autonomy tests
   help        Show this guide
@@ -47,6 +50,10 @@ case "$mode" in
     exec python3 -m pip install \
       -r src/astronaut_autonomy/requirements-voice.txt "$@"
     ;;
+  voice-record)
+    PYTHONPATH="$ROOT/src/astronaut_autonomy${PYTHONPATH:+:$PYTHONPATH}" \
+      exec python3 scripts/record_astronaut_voice_samples.py "$@"
+    ;;
   test)
     python3 -c "import coverage, pytest" 2>/dev/null || {
       echo "Test tools missing. Run: python3 -m pip install coverage pytest" >&2
@@ -56,6 +63,12 @@ case "$mode" in
     ;;
   astronaut-pure-sim)
     exec python3 scripts/run_astronaut_simulation.py "$@"
+    ;;
+  jetson-check)
+    exec python3 scripts/validate_jetson_astronaut.py "$@"
+    ;;
+  jetson-benchmark)
+    exec bash scripts/benchmark_jetson_astronaut.sh "$@"
     ;;
   build|setup|teleop|auto|gesture|astronaut-mission|astronaut-sim|sim) ;;
   *) echo "Unknown mode: $mode" >&2; usage >&2; exit 2 ;;

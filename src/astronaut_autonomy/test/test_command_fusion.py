@@ -92,6 +92,29 @@ class CommandFusionTests(unittest.TestCase):
         self.assertEqual(decision.reason, "conflict_safety_stop")
         self.assertTrue(decision.safety_stop)
 
+    def test_perception_watchdog_overrides_fresh_voice(self):
+        watchdog = PerceptionSample(
+            command="NONE",
+            gesture="NONE",
+            confidence=1.0,
+            astronaut_detected=False,
+            distance_valid=False,
+            depth_status="UNAVAILABLE",
+            distance_m=math.nan,
+            bearing_deg=math.nan,
+            source="GESTURE",
+            decision_reason="camera_timeout",
+            safety_stop=True,
+        )
+        self.fusion.update_gesture(watchdog, 2.0)
+        self.fusion.update_voice(voice("COME", at=2.0))
+
+        decision = self.fusion.resolve(2.1)
+
+        self.assertEqual(decision.command, "STAY")
+        self.assertEqual(decision.reason, "camera_timeout")
+        self.assertTrue(decision.safety_stop)
+
     def test_stay_has_safety_priority_from_either_modality(self):
         self.fusion.update_gesture(
             perception("FETCH", confidence=0.9),

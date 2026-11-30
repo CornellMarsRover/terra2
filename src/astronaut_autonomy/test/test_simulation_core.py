@@ -1,9 +1,57 @@
 import unittest
 
-from astronaut_autonomy.simulation_core import scripted_perception
+from astronaut_autonomy.simulation_core import (
+    DriveAuthorizationWatchdog,
+    PerceptionStopDeadline,
+    scripted_perception,
+)
 
 
 class SimulationCoreTests(unittest.TestCase):
+    def test_invalid_perception_must_stop_within_pipeline_deadline(self):
+        deadline = PerceptionStopDeadline(0.30)
+        self.assertFalse(
+            deadline.violation(
+                perception_valid=False, moving=True, now_s=10.0
+            )
+        )
+        self.assertFalse(
+            deadline.violation(
+                perception_valid=False, moving=True, now_s=10.30
+            )
+        )
+        self.assertTrue(
+            deadline.violation(
+                perception_valid=False, moving=True, now_s=10.31
+            )
+        )
+
+    def test_stop_deadline_resets_after_valid_perception(self):
+        deadline = PerceptionStopDeadline(0.20)
+        deadline.violation(perception_valid=False, moving=True, now_s=1.0)
+        self.assertFalse(
+            deadline.violation(
+                perception_valid=True, moving=True, now_s=1.5
+            )
+        )
+        self.assertFalse(
+            deadline.violation(
+                perception_valid=False, moving=True, now_s=2.0
+            )
+        )
+
+    def test_drive_must_follow_latest_observation_and_not_expire(self):
+        watchdog = DriveAuthorizationWatchdog(0.25)
+        watchdog.accept(1.0)
+        self.assertTrue(watchdog.allows(1.1))
+
+        watchdog.reset_for_observation()
+        self.assertFalse(watchdog.allows(1.11))
+
+        watchdog.accept(1.12)
+        self.assertTrue(watchdog.allows(1.2))
+        self.assertFalse(watchdog.allows(1.38))
+
     def test_script_contains_all_five_commands(self):
         samples = [scripted_perception(index * 0.1) for index in range(150)]
         commands = {sample.command for sample in samples}

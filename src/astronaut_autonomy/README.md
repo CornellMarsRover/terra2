@@ -122,7 +122,47 @@ Leave that process running. In a second terminal at the repository root, run:
 
 `./run gesture` loads the installed configuration and `yolo26n-pose.pt`, then
 starts the `human_gesture_detection` node from the `astronaut_autonomy`
-package.
+package. The nano pose model is intentional for Jetson deployment. The
+debug rendering is disabled by default. Enable it only while diagnosing
+perception:
+
+```bash
+./run gesture -p publish_debug_image:=true
+```
+
+### Jetson pose-inference controls
+
+The pose node uses a dedicated worker and a one-element latest-frame buffer.
+ROS image/depth callbacks therefore never wait for YOLO and an unprocessed pair
+is replaced by the newest synchronized pair instead of building a backlog.
+Production defaults are 7.5 inference FPS, the existing 640-pixel model input,
+and no debug-image rendering:
+
+```bash
+./run gesture \
+  -p inference_rate_hz:=7.5 \
+  -p model_input_size:=640 \
+  -p publish_debug_image:=false
+```
+
+For a measured Jetson test, try 5–10 FPS and, if necessary, 512 or 416 pixels.
+Do not keep a smaller input size until all five gestures, target tracking, and
+depth alignment have been revalidated. Independent 10 Hz camera/depth
+watchdogs continue running while inference is throttled. Results older than
+`maximum_pose_result_age_s` are discarded and converted into a safety stop.
+
+Optional process/inference metrics can be logged without publishing images:
+
+```bash
+./run gesture \
+  -p enable_performance_logging:=true \
+  -p metrics_interval_s:=10.0
+```
+
+The log includes camera/depth input FPS, actual inference FPS, inference and
+gesture-command latency, ROS message age, overwritten frames, process CPU, and
+peak RSS. It does not claim GPU or thermal data; use the Jetson benchmark
+command below for `tegrastats`.
 
 Start the mission state machine in a third terminal. This leaves physical drive
 output disabled and starts command fusion, but leaves voice disabled:
@@ -143,7 +183,41 @@ Start microphone recognition with fusion and the mission controller:
 ```bash
 ./run astronaut-mission \
   enable_voice:=true \
-  voice_model_path:=/absolute/path/to/vosk-model-small-en-us-0.15
+  voice_model_path:=/absolute/path/to/vosk-model-small-en-us-0.15 \
+  voice_audio_device:="FIFINE"
+```
+
+`voice_audio_device` accepts a PortAudio input-device name or numeric index.
+Leave it empty to use the system default. On the Jetson, run
+`python3 -m sounddevice` to find the FIFINE K031B receiver; if the printed name
+does not contain `FIFINE`, pass its exact name or numeric input index instead.
+Name matching must be unambiguous. The node prefers mono PCM16 at 16 kHz to
+minimize work, falls back to the receiver's native rate when necessary, and
+uses 50 ms blocks. Vectorized gain and dBFS/clipping reporting add no neural
+model. Audio older than 0.5 seconds is discarded and the recognizer is reset,
+so a CPU backlog cannot turn an old phrase into a fresh command. A disconnected
+USB receiver is retried every two seconds.
+
+An optional grammar-only wake phrase reduces accidental commands without a
+second inference engine:
+
+```bash
+./run astronaut-mission \
+  enable_voice:=true \
+  voice_model_path:=/absolute/path/to/vosk-model-small-en-us-0.15 \
+  voice_audio_device:="FIFINE" \
+  voice_wake_phrase:="rover" \
+  voice_require_wake_phrase:=true
+```
+
+Use `voice_input_gain:=2.0` only when the dBFS status is consistently low; lower
+it when `/autonomy/astronaut/voice_status` reports clipping. Collect real
+hardware samples before tuning confidence:
+
+```bash
+./run voice-record --audio-device FIFINE --output voice_samples/quiet
+./run voice-record --audio-device FIFINE --output voice_samples/motor_noise \
+  --wake-phrase rover
 ```
 
 For a prerecorded mono, uncompressed, 16-bit PCM WAV file:
@@ -174,8 +248,80 @@ Fusion rules are intentionally conservative:
 - FOLLOW and COME require fresh ZED target localization before movement;
   FETCH command recognition does not require astronaut depth.
 
+The mission output also has an independent `MotionAuthorizationGate`. Every
+nonzero FOLLOW or COME proposal must be backed by localization received within
+the configured perception timeout. Invalid depth, lost tracking, a perception
+safety stop, STAY/nonmoving mission states, communication timeout, and emergency
+stop all revoke the latch and force the published proposal to zero. Releasing an
+emergency stop does not restore the old authorization; a new valid localization
+sample is required.
+
+The ROS closed-loop test allows at most 0.30 seconds for a newly invalid raw
+camera observation to traverse perception, fusion, and mission control. Motion
+that persists beyond that hard deadline fails the test. This models finite ROS
+transport time without weakening the fail-closed output gate or the independent
+emergency-stop check.
+
 The current thresholds and time windows are in `config/voice_command.yaml` and
 `config/command_fusion.yaml`.
+
+The Vosk node loads its model once, keeps one recognizer for the active sample
+rate, uses a restricted five-command grammar, and processes queued mono PCM16
+chunks from a nonblocking PortAudio callback. Enable its queue-to-command
+latency log in `config/voice_command.yaml` or with a ROS parameter override.
+
+## Jetson startup validation and benchmark
+
+After building and sourcing the workspace, validate the intended model and
+FIFINE receiver before starting the mission:
+
+```bash
+./run jetson-check \
+  --voice-model "$(pwd)/models/vosk-model-small-en-us-0.15" \
+  --audio-device FIFINE
+```
+
+The validator checks ARM64, OS/Python, ROS Humble and required packages,
+PyTorch/CUDA, Ultralytics model loadability, Vosk, the configured audio input,
+camera topic names, and optional model checksums. On macOS or Docker, use
+`--simulation --skip-voice` so absent Jetson hardware is reported as a warning:
+
+```bash
+./run jetson-check --simulation --skip-voice --skip-model-load
+```
+
+With the real nodes already running on the Jetson, capture 60 seconds of raw
+ROS rates, process CPU/RSS, GPU load, and thermal data:
+
+```bash
+./run jetson-benchmark 60 artifacts/jetson_benchmark
+```
+
+`tegrastats` is used when installed. These logs must be reviewed on the actual
+Jetson; this repository does not contain or claim hardware benchmark results.
+
+## Optional TensorRT model
+
+`model_path` accepts the default PyTorch `.pt` file or a compatible
+Ultralytics TensorRT `.engine`. Keep `yolo26n-pose.pt` as the fallback. Export
+only in the target JetPack/CUDA/TensorRT environment, for example on the Jetson:
+
+```bash
+python3 - <<'PY'
+from ultralytics import YOLO
+YOLO("src/astronaut_autonomy/config/yolo26n-pose.pt").export(
+    format="engine", imgsz=640, half=True, device=0
+)
+PY
+./run gesture -p model_path:=/absolute/path/to/yolo26n-pose.engine
+```
+
+TensorRT engines are tied to NVIDIA software/hardware versions and are neither
+required nor exported on macOS. Before field use, replay the same recorded
+images through `.pt` and `.engine`, verify the 17 pose-keypoint shape/order,
+compare confidence/keypoint coordinates, and confirm all five gesture labels
+and depth-target selection remain consistent. Then measure cold start, latency,
+memory, thermals, and sustained FPS on the actual Jetson.
 
 ## Verifying the system
 
@@ -327,6 +473,7 @@ angular motion. The scenario and its regression matrix check:
 - gesture-only, voice-only, matching, and conflicting modality paths;
 - held/repeated gestures and an out-of-order GIVE;
 - temporary tracking loss and stale depth;
+- latest-observation drive authorization and command expiration;
 - an emergency stop during COME; and
 - successful mock FETCH/GIVE handshakes.
 
@@ -411,6 +558,14 @@ ros2 topic echo /autonomy/astronaut/mission_complete
 
 The simulation launch explicitly keeps `enable_drive_adapter=false`.
 
+The existing `cmr_rovernet` command mux already expires inactive sources with
+`command_timeout_s` (currently 0.5 s), and the drive controllers have their own
+command/motor watchdogs. This pass does not duplicate or bypass them. The ROS
+simulator additionally requires a new controller proposal after every new
+perception observation, which prevents the prior observation's nonzero proposal
+from being applied during one callback cycle. Confirm the real mux and motor
+timeouts on a secured test stand before enabling the astronaut drive adapter.
+
 ## Topics and services
 
 | Name | Type | Direction | Purpose |
@@ -442,6 +597,7 @@ The simulation launch explicitly keeps `enable_drive_adapter=false`.
 - Review ownership of `/cmd_vel/autonomy`; only one autonomy controller should
   publish it during a mission.
 - Connect and test the existing drive mux with its source set to `autonomy`,
+  confirm that it expires an astronaut drive source that stops publishing,
   then validate emergency-stop latency before any person-following test. Only
   after those reviews should the mission be launched with
   `enable_drive_adapter:=true`.

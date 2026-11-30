@@ -14,8 +14,20 @@ human_gesture_detection:
     maximum_distance_m: 15.0
     depth_smoothing_alpha: 0.35
     depth_stale_after_seconds: 0.60
-    publish_debug_image: true
     # Only treat people wearing purple as the astronaut. Off until the shirt
     # color/threshold are verified on the real camera.
     require_purple: false
     purple_min_fraction: 0.40
+    # Jetson production defaults. The worker always replaces an unprocessed
+    # frame with the newest synchronized RGB/depth pair.
+    inference_rate_hz: 7.5
+    model_input_size: 640
+    inference_device: ""
+    half_precision: false
+    maximum_pose_result_age_s: 0.75
+    camera_timeout_s: 0.75
+    depth_timeout_s: 0.75
+    freshness_check_rate_hz: 10.0
+    enable_performance_logging: false
+    metrics_interval_s: 10.0
+    publish_debug_image: false

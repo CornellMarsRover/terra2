@@ -371,6 +371,8 @@ class CompetitionScenario:
         observation: ScenarioObservation,
         command: VelocityCommand,
         state: MissionState,
+        *,
+        enforce_invalid_perception: bool = True,
     ) -> None:
         moving = not command.stopped
         if observation.emergency_stop and moving:
@@ -378,7 +380,7 @@ class CompetitionScenario:
         if (
             not observation.distance_valid
             or not observation.astronaut_detected
-        ) and moving:
+        ) and moving and enforce_invalid_perception:
             self._violation_once("nonzero controller output with invalid perception")
         if state == MissionState.STAYING and moving:
             self._violation_once("nonzero controller output while STAYING")

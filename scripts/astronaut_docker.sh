@@ -18,13 +18,14 @@ case "$MODE" in
     ;;
   test|sim)
     mkdir -p "$ROOT/artifacts/astronaut_sim"
-    extra=()
     if [[ "$MODE" == sim ]]; then
-      extra=(--pipeline-only)
+      exec docker run --rm \
+        -v "$ROOT/artifacts/astronaut_sim:/tmp/astronaut_sim" \
+        "$IMAGE" bash scripts/test_astronaut_ros_pipeline.sh --pipeline-only
     fi
     exec docker run --rm \
       -v "$ROOT/artifacts/astronaut_sim:/tmp/astronaut_sim" \
-      "$IMAGE" bash scripts/test_astronaut_ros_pipeline.sh "${extra[@]}"
+      "$IMAGE" bash scripts/test_astronaut_ros_pipeline.sh
     ;;
   shell)
     exec docker run --rm -it \

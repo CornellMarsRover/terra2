@@ -114,6 +114,15 @@ class GestureCoreTests(unittest.TestCase):
             "NONE",
         )
 
+    def test_stabilizer_reset_immediately_revokes_held_gesture(self):
+        stabilizer = GestureStabilizer(confirmation_frames=1, clear_frames=5)
+        self.assertEqual(
+            stabilizer.update(GestureResult("FOLLOW", 0.9)).label,
+            "FOLLOW",
+        )
+        self.assertEqual(stabilizer.reset().label, "NONE")
+        self.assertEqual(stabilizer.stable.label, "NONE")
+
 
 if __name__ == "__main__":
     unittest.main()

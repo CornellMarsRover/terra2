@@ -1,7 +1,10 @@
+import math
 import unittest
 
 from astronaut_autonomy.tracking_control import (
+    MotionAuthorizationGate,
     TrackingConfig,
+    VelocityCommand,
     tracking_velocity,
 )
 
@@ -59,6 +62,79 @@ class TrackingControlTests(unittest.TestCase):
     def test_invalid_configuration_is_rejected(self):
         with self.assertRaises(ValueError):
             TrackingConfig(maximum_linear=1.1)
+
+
+class MotionAuthorizationGateTests(unittest.TestCase):
+    def setUp(self):
+        self.gate = MotionAuthorizationGate(0.75)
+        self.moving = VelocityCommand(linear_x=0.4, reason="approaching")
+
+    def filter(self, now=1.1, state="FOLLOWING", estop=False):
+        return self.gate.filter(
+            self.moving,
+            now_s=now,
+            mission_state=state,
+            emergency_stop=estop,
+        )
+
+    def test_fresh_valid_localization_authorizes_follow_and_come(self):
+        self.gate.observe(
+            valid_target=True, safety_stop=False, observed_at_s=1.0
+        )
+        self.assertEqual(self.filter(), self.moving)
+        self.assertEqual(self.filter(state="COMING"), self.moving)
+
+    def test_invalid_depth_and_lost_target_revoke_motion(self):
+        self.gate.observe(
+            valid_target=True, safety_stop=False, observed_at_s=1.0
+        )
+        self.gate.observe(
+            valid_target=False, safety_stop=False, observed_at_s=1.2
+        )
+        stopped = self.filter(now=1.21)
+        self.assertTrue(stopped.stopped)
+        self.assertEqual(stopped.reason, "invalid_perception_gate")
+
+    def test_safety_stop_and_estop_revoke_motion(self):
+        self.gate.observe(
+            valid_target=True, safety_stop=True, observed_at_s=1.0
+        )
+        self.assertTrue(self.filter().stopped)
+        self.gate.observe(
+            valid_target=True, safety_stop=False, observed_at_s=1.2
+        )
+        self.assertEqual(
+            self.filter(now=1.21, estop=True).reason,
+            "emergency_stop_gate",
+        )
+
+    def test_stale_communication_and_nonmoving_state_stop(self):
+        self.gate.observe(
+            valid_target=True, safety_stop=False, observed_at_s=1.0
+        )
+        self.assertEqual(
+            self.filter(now=1.76).reason,
+            "stale_perception_gate",
+        )
+        self.gate.observe(
+            valid_target=True, safety_stop=False, observed_at_s=2.0
+        )
+        self.assertEqual(
+            self.filter(now=2.1, state="STAYING").reason,
+            "mission_state_gate",
+        )
+
+    def test_zero_command_is_never_changed(self):
+        stopped = VelocityCommand(reason="operator_stay")
+        self.assertIs(
+            self.gate.filter(
+                stopped,
+                now_s=math.nan,
+                mission_state="FOLLOWING",
+                emergency_stop=True,
+            ),
+            stopped,
+        )
 
 
 if __name__ == "__main__":

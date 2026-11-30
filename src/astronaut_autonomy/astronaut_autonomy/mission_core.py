@@ -128,6 +128,8 @@ class AstronautMissionStateMachine:
         self._manipulation_status = ManipulationStatus.IDLE
         self._manipulation_status_time = None
         self._estop_seen = False
+        self._standoff_latched = False
+        self._standoff_state = None
         self._sequence_index = 0
         self.mission_complete = False
 
@@ -300,6 +302,7 @@ class AstronautMissionStateMachine:
             if self.state in self._MANIPULATION_STATES:
                 self._pending_action = ManipulationAction.CANCEL
             self.state = MissionState.STAYING
+            self._reset_standoff_hold()
             self.reason = "stay_command"
             self._manipulation_started_at = None
             if advance_sequence:
@@ -307,11 +310,13 @@ class AstronautMissionStateMachine:
             return
         if command == "FOLLOW":
             self.state = MissionState.FOLLOWING
+            self._reset_standoff_hold()
             self.reason = "follow_command"
             self._advance_sequence("FOLLOW")
             return
         if command == "COME":
             self.state = MissionState.COMING
+            self._reset_standoff_hold()
             self.reason = "come_command"
             return
         if command == "FETCH":
@@ -342,6 +347,22 @@ class AstronautMissionStateMachine:
             if self.state == MissionState.FOLLOWING
             else self.tracking_config.come_distance_m
         )
+        if self._standoff_state != self.state:
+            self._reset_standoff_hold()
+            self._standoff_state = self.state
+        resume_distance = (
+            target_distance
+            + self.tracking_config.distance_deadband_m
+            + self.tracking_config.standoff_resume_margin_m
+        )
+        if self._standoff_latched:
+            if self._perception.distance_m <= resume_distance:
+                self.reason = "standoff_hold"
+                if self.state == MissionState.COMING:
+                    self._advance_sequence("COME")
+                return stopped_command("standoff_hold")
+            self._standoff_latched = False
+
         self.reason = "tracking"
         velocity = tracking_velocity(
             self._perception.distance_m,
@@ -349,9 +370,17 @@ class AstronautMissionStateMachine:
             target_distance,
             self.tracking_config,
         )
-        if self.state == MissionState.COMING and velocity.reason == "at_standoff":
-            self._advance_sequence("COME")
+        if velocity.reason == "at_standoff":
+            self._standoff_latched = True
+            self.reason = "standoff_hold"
+            if self.state == MissionState.COMING:
+                self._advance_sequence("COME")
+            return stopped_command("standoff_hold")
         return velocity
+
+    def _reset_standoff_hold(self) -> None:
+        self._standoff_latched = False
+        self._standoff_state = None
 
     def _tracking_loss(self, now_s: float, reason: str) -> VelocityCommand:
         valid_age = (

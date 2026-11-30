@@ -106,6 +106,36 @@ class MissionCoreTests(unittest.TestCase):
         )
         self.assertTrue(self.machine.tick(0.5).velocity.stopped)
 
+    def test_follow_standoff_hold_rejects_depth_noise_then_resumes(self):
+        now = self.accept("FOLLOW", distance=2.10)
+        decision = self.machine.tick(now)
+        self.assertTrue(decision.velocity.stopped)
+        self.assertEqual(decision.velocity.reason, "standoff_hold")
+
+        # With 0.15 m deadband and 0.25 m resume margin, noise below 2.40 m
+        # must never restart forward motion.
+        self.machine.observe_perception(
+            sample("NONE", confidence=0.0, distance=2.36), 0.4
+        )
+        self.assertTrue(self.machine.tick(0.4).velocity.stopped)
+        self.machine.observe_perception(
+            sample("NONE", confidence=0.0, distance=2.39), 0.5
+        )
+        self.assertTrue(self.machine.tick(0.5).velocity.stopped)
+
+        self.machine.observe_perception(
+            sample("NONE", confidence=0.0, distance=2.41), 0.6
+        )
+        resumed = self.machine.tick(0.6)
+        self.assertGreater(resumed.velocity.linear_x, 0.0)
+
+    def test_standoff_hold_resets_for_new_tracking_command(self):
+        now = self.accept("FOLLOW", distance=2.10)
+        self.assertTrue(self.machine.tick(now).velocity.stopped)
+        self.neutral(0.4)
+        now = self.accept("STAY", start=0.5, valid=False)
+        self.assertTrue(self.machine.tick(now).velocity.stopped)
+
     def test_fetch_command_is_independent_of_astronaut_depth(self):
         now = self.accept("FETCH", valid=False, detected=True)
         decision = self.machine.tick(now)

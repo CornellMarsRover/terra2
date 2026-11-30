@@ -10,6 +10,9 @@ astronaut_mission:
     follow_distance_m: 2.0
     come_distance_m: 1.25
     distance_deadband_m: 0.15
+    # Once stopped, depth must increase beyond deadband + this margin before
+    # FOLLOW/COME can move again. Prevents noisy measurements causing creep.
+    standoff_resume_margin_m: 0.25
     bearing_deadband_deg: 4.0
     rotate_in_place_deg: 30.0
     linear_gain: 0.55

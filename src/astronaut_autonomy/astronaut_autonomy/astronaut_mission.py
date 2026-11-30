@@ -60,6 +60,9 @@ class AstronautMissionNode(Node):
             distance_deadband_m=float(
                 self.get_parameter("distance_deadband_m").value
             ),
+            standoff_resume_margin_m=float(
+                self.get_parameter("standoff_resume_margin_m").value
+            ),
             bearing_deadband_deg=float(
                 self.get_parameter("bearing_deadband_deg").value
             ),
@@ -161,6 +164,7 @@ class AstronautMissionNode(Node):
             "follow_distance_m": 2.0,
             "come_distance_m": 1.25,
             "distance_deadband_m": 0.15,
+            "standoff_resume_margin_m": 0.25,
             "bearing_deadband_deg": 4.0,
             "rotate_in_place_deg": 30.0,
             "linear_gain": 0.55,
@@ -265,14 +269,12 @@ class AstronautMissionNode(Node):
             mission_state=self.mission.state.value,
             emergency_stop=self.emergency_stop,
         )
-        # Standoff braking is shaped for smoothness. Every other stop reason
-        # is safety/mission related and bypasses the limiter immediately.
+        # Reaching the standoff latch and every safety/mission stop bypass the
+        # limiter. Normal target-speed reductions remain rate limited.
         velocity = self.velocity_limiter.filter(
             velocity,
             now_s=now_s,
-            immediate_stop=(
-                velocity.stopped and velocity.reason != "at_standoff"
-            ),
+            immediate_stop=velocity.stopped,
         )
         message = DriveCommand(
             vx=float(velocity.linear_x),

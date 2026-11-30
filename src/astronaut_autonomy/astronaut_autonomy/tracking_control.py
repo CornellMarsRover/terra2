@@ -11,6 +11,7 @@ class TrackingConfig:
     follow_distance_m: float = 2.0
     come_distance_m: float = 1.25
     distance_deadband_m: float = 0.15
+    standoff_resume_margin_m: float = 0.25
     bearing_deadband_deg: float = 4.0
     rotate_in_place_deg: float = 30.0
     linear_gain: float = 0.55
@@ -29,7 +30,11 @@ class TrackingConfig:
         )
         if not all(math.isfinite(value) and value > 0.0 for value in positive):
             raise ValueError("tracking distances, gains, and limits must be positive")
-        nonnegative = (self.distance_deadband_m, self.bearing_deadband_deg)
+        nonnegative = (
+            self.distance_deadband_m,
+            self.standoff_resume_margin_m,
+            self.bearing_deadband_deg,
+        )
         if not all(
             math.isfinite(value) and value >= 0.0 for value in nonnegative
         ):

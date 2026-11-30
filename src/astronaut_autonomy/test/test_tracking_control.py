@@ -16,6 +16,7 @@ class TrackingControlTests(unittest.TestCase):
             follow_distance_m=2.0,
             come_distance_m=1.0,
             distance_deadband_m=0.1,
+            standoff_resume_margin_m=0.25,
             bearing_deadband_deg=4.0,
             rotate_in_place_deg=30.0,
             linear_gain=0.5,

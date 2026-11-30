@@ -262,6 +262,27 @@ that persists beyond that hard deadline fails the test. This models finite ROS
 transport time without weakening the fail-closed output gate or the independent
 emergency-stop check.
 
+### FOLLOW/COME motion shaping
+
+Normal tracking proposals pass through a stateful rate limiter before being
+published. Production defaults limit normalized forward acceleration to
+`0.40/s`, forward deceleration to `1.00/s`, and steering change to `1.20/s`.
+The faster deceleration limit reduces standoff overshoot while avoiding abrupt
+normal driving. Invalid localization, safety-stop, STAY, communication timeout,
+shutdown, and emergency-stop commands bypass the limiter and stop immediately.
+
+Tune these only during low-speed field testing:
+
+```yaml
+linear_acceleration_per_s: 0.40
+linear_deceleration_per_s: 1.00
+angular_rate_per_s: 1.20
+```
+
+The ARM64 ROS closed-loop test with these defaults stopped FOLLOW at about
+2.24 m and COME at about 1.37 m while reporting no safety violations. These are
+simulation results, not physical-rover stopping-distance measurements.
+
 The current thresholds and time windows are in `config/voice_command.yaml` and
 `config/command_fusion.yaml`.
 

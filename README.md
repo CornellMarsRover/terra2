@@ -522,6 +522,11 @@ forces zero output for invalid/stale localization, STAY, communication timeout,
 or emergency stop; the ROS integration test enforces a 0.30-second maximum
 perception-to-stop deadline.
 
+FOLLOW and COME also use configurable acceleration, deceleration, and steering
+rate limits for smooth normal tracking. Safety-related stop commands bypass
+motion shaping and remain immediate. See the astronaut package README for the
+parameters and the required low-speed hardware validation procedure.
+
 In another sourced ROS terminal, inspect the combined output:
 
 ```bash

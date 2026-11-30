@@ -112,6 +112,91 @@ class MotionAuthorizationGate:
         return command
 
 
+class VelocityRateLimiter:
+    """Shape normal tracking commands while preserving immediate safety stops."""
+
+    def __init__(
+        self,
+        *,
+        linear_acceleration_per_s: float,
+        linear_deceleration_per_s: float,
+        angular_rate_per_s: float,
+        nominal_period_s: float,
+    ):
+        values = (
+            linear_acceleration_per_s,
+            linear_deceleration_per_s,
+            angular_rate_per_s,
+            nominal_period_s,
+        )
+        if not all(math.isfinite(value) and value > 0.0 for value in values):
+            raise ValueError("velocity rate limits and period must be positive")
+        self.linear_acceleration_per_s = float(linear_acceleration_per_s)
+        self.linear_deceleration_per_s = float(linear_deceleration_per_s)
+        self.angular_rate_per_s = float(angular_rate_per_s)
+        self.nominal_period_s = float(nominal_period_s)
+        self._last_time_s = None
+        self._linear_x = 0.0
+        self._angular_z = 0.0
+
+    @staticmethod
+    def _toward(current: float, target: float, maximum_delta: float) -> float:
+        delta = target - current
+        if abs(delta) <= maximum_delta:
+            return target
+        return current + math.copysign(maximum_delta, delta)
+
+    def reset(self) -> None:
+        self._last_time_s = None
+        self._linear_x = 0.0
+        self._angular_z = 0.0
+
+    def filter(
+        self,
+        command: VelocityCommand,
+        *,
+        now_s: float,
+        immediate_stop: bool = False,
+    ) -> VelocityCommand:
+        if immediate_stop or not math.isfinite(now_s):
+            self.reset()
+            return stopped_command(command.reason)
+        if self._last_time_s is None:
+            dt_s = self.nominal_period_s
+        else:
+            dt_s = max(0.0, now_s - self._last_time_s)
+            # A delayed callback must not create one large velocity jump.
+            dt_s = min(dt_s, 2.0 * self.nominal_period_s)
+        self._last_time_s = float(now_s)
+
+        speeding_up = abs(command.linear_x) > abs(self._linear_x)
+        linear_rate = (
+            self.linear_acceleration_per_s
+            if speeding_up
+            else self.linear_deceleration_per_s
+        )
+        self._linear_x = self._toward(
+            self._linear_x,
+            command.linear_x,
+            linear_rate * dt_s,
+        )
+        self._angular_z = self._toward(
+            self._angular_z,
+            command.angular_z,
+            self.angular_rate_per_s * dt_s,
+        )
+        if (
+            self._linear_x == command.linear_x
+            and self._angular_z == command.angular_z
+        ):
+            return command
+        return VelocityCommand(
+            linear_x=self._linear_x,
+            angular_z=self._angular_z,
+            reason=f"{command.reason}_rate_limited",
+        )
+
+
 def tracking_velocity(
     distance_m: float,
     bearing_deg: float,

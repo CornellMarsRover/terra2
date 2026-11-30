@@ -20,6 +20,7 @@ from astronaut_autonomy.tracking_control import (
     MotionAuthorizationGate,
     TrackingConfig,
     VelocityCommand,
+    VelocityRateLimiter,
 )
 
 
@@ -135,6 +136,18 @@ class AstronautMissionNode(Node):
         control_rate_hz = float(self.get_parameter("control_rate_hz").value)
         if control_rate_hz <= 0.0:
             raise ValueError("control_rate_hz must be positive")
+        self.velocity_limiter = VelocityRateLimiter(
+            linear_acceleration_per_s=float(
+                self.get_parameter("linear_acceleration_per_s").value
+            ),
+            linear_deceleration_per_s=float(
+                self.get_parameter("linear_deceleration_per_s").value
+            ),
+            angular_rate_per_s=float(
+                self.get_parameter("angular_rate_per_s").value
+            ),
+            nominal_period_s=1.0 / control_rate_hz,
+        )
         self.timer = self.create_timer(1.0 / control_rate_hz, self._control_tick)
 
     def _declare_parameters(self) -> None:
@@ -154,6 +167,9 @@ class AstronautMissionNode(Node):
             "angular_gain": 1.2,
             "maximum_linear": 0.50,
             "maximum_angular": 0.60,
+            "linear_acceleration_per_s": 0.40,
+            "linear_deceleration_per_s": 1.00,
+            "angular_rate_per_s": 1.20,
             "drive_rps": 4.0,
             "enable_drive_adapter": False,
         }
@@ -242,11 +258,21 @@ class AstronautMissionNode(Node):
             self.last_state_report = report
 
     def _publish_drive(self, velocity: VelocityCommand) -> None:
+        now_s = self._now_s()
         velocity = self.motion_gate.filter(
             velocity,
-            now_s=self._now_s(),
+            now_s=now_s,
             mission_state=self.mission.state.value,
             emergency_stop=self.emergency_stop,
+        )
+        # Standoff braking is shaped for smoothness. Every other stop reason
+        # is safety/mission related and bypasses the limiter immediately.
+        velocity = self.velocity_limiter.filter(
+            velocity,
+            now_s=now_s,
+            immediate_stop=(
+                velocity.stopped and velocity.reason != "at_standoff"
+            ),
         )
         message = DriveCommand(
             vx=float(velocity.linear_x),

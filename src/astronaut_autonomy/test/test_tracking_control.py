@@ -5,6 +5,7 @@ from astronaut_autonomy.tracking_control import (
     MotionAuthorizationGate,
     TrackingConfig,
     VelocityCommand,
+    VelocityRateLimiter,
     tracking_velocity,
 )
 
@@ -135,6 +136,47 @@ class MotionAuthorizationGateTests(unittest.TestCase):
             ),
             stopped,
         )
+
+
+class VelocityRateLimiterTests(unittest.TestCase):
+    def setUp(self):
+        self.limiter = VelocityRateLimiter(
+            linear_acceleration_per_s=0.4,
+            linear_deceleration_per_s=1.0,
+            angular_rate_per_s=1.2,
+            nominal_period_s=0.1,
+        )
+
+    def test_acceleration_and_steering_are_bounded(self):
+        target = VelocityCommand(0.5, 0.6, "approaching")
+        first = self.limiter.filter(target, now_s=1.0)
+        second = self.limiter.filter(target, now_s=1.1)
+        self.assertAlmostEqual(first.linear_x, 0.04)
+        self.assertAlmostEqual(first.angular_z, 0.12)
+        self.assertAlmostEqual(second.linear_x, 0.08)
+        self.assertAlmostEqual(second.angular_z, 0.24)
+
+    def test_normal_deceleration_is_faster_but_bounded(self):
+        target = VelocityCommand(0.5, 0.0, "approaching")
+        for index in range(10):
+            moving = self.limiter.filter(target, now_s=1.0 + index * 0.1)
+        braking = self.limiter.filter(
+            VelocityCommand(reason="at_standoff"), now_s=2.0
+        )
+        self.assertGreater(braking.linear_x, 0.0)
+        self.assertAlmostEqual(moving.linear_x - braking.linear_x, 0.1)
+
+    def test_safety_stop_bypasses_rate_limit_and_resets(self):
+        moving = VelocityCommand(0.5, 0.4, "approaching")
+        self.limiter.filter(moving, now_s=1.0)
+        stopped = self.limiter.filter(
+            VelocityCommand(reason="invalid_perception"),
+            now_s=1.01,
+            immediate_stop=True,
+        )
+        self.assertTrue(stopped.stopped)
+        restarted = self.limiter.filter(moving, now_s=2.0)
+        self.assertAlmostEqual(restarted.linear_x, 0.04)
 
 
 if __name__ == "__main__":

@@ -16,6 +16,10 @@ astronaut_mission:
     angular_gain: 1.20
     maximum_linear: 0.50
     maximum_angular: 0.60
+    # Normal FOLLOW/COME motion shaping. Safety stops bypass these limits.
+    linear_acceleration_per_s: 0.40
+    linear_deceleration_per_s: 1.00
+    angular_rate_per_s: 1.20
     drive_rps: 4.0
 
     # Safety default: publish only /autonomy/astronaut/drive_command. Set true

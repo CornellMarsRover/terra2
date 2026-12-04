@@ -39,7 +39,7 @@
    Created   : 07/02/2020
 */
 
-#include <moveit/planning_scene_monitor/planning_scene_monitor.h>
+#include <moveit/planning_scene_monitor/planning_scene_monitor.hpp>
 #include <moveit_servo/servo_parameters.h>
 
 #include <moveit_servo/parameter_descriptor_builder.hpp>

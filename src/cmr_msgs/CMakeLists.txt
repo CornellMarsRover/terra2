@@ -42,6 +42,8 @@ rosidl_generate_interfaces(
   srv/ReleaseDependency.srv
   srv/NotifyDeactivate.srv
   srv/SiteAnalyze.srv
+  srv/ChangeControlDimensions.srv
+  srv/ChangeDriftDimensions.srv
   srv/SetMixingServoAngle.srv
   srv/StartAnalysisSequence.srv
   action/TestTargetPosition.action

@@ -29,6 +29,7 @@ find_package(moveit_common REQUIRED)
 moveit_package()
 
 set(THIS_PACKAGE_INCLUDE_DEPENDS
+    cmr_msgs
     control_msgs
     control_toolbox
     geometry_msgs
@@ -42,6 +43,8 @@ set(THIS_PACKAGE_INCLUDE_DEPENDS
     std_msgs
     std_srvs
     tf2_eigen
+    tf2_geometry_msgs
+    tf2_ros
     trajectory_msgs)
 
 find_package(ament_cmake REQUIRED)

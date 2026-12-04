@@ -38,7 +38,7 @@
 
 #pragma once
 
-#include <moveit/robot_model/joint_model_group.h>
+#include <moveit/robot_model/joint_model_group.hpp>
 
 #include <Eigen/Core>
 #include <sensor_msgs/msg/joint_state.hpp>

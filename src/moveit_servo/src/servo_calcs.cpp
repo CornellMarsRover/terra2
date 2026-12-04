@@ -112,23 +112,23 @@ ServoCalcs::ServoCalcs(
 
     // ROS Server for allowing drift in some dimensions
     drift_dimensions_server_ =
-        node_->create_service<moveit_msgs::srv::ChangeDriftDimensions>(
+        node_->create_service<cmr_msgs::srv::ChangeDriftDimensions>(
             "~/change_drift_dimensions",
             [this](const std::shared_ptr<
-                       moveit_msgs::srv::ChangeDriftDimensions::Request>& req,
+                       cmr_msgs::srv::ChangeDriftDimensions::Request>& req,
                    const std::shared_ptr<
-                       moveit_msgs::srv::ChangeDriftDimensions::Response>& res) {
+                       cmr_msgs::srv::ChangeDriftDimensions::Response>& res) {
                 return changeDriftDimensions(req, res);
             });
 
     // ROS Server for changing the control dimensions
     control_dimensions_server_ =
-        node_->create_service<moveit_msgs::srv::ChangeControlDimensions>(
+        node_->create_service<cmr_msgs::srv::ChangeControlDimensions>(
             "~/change_control_dimensions",
             [this](const std::shared_ptr<
-                       moveit_msgs::srv::ChangeControlDimensions::Request>& req,
+                       cmr_msgs::srv::ChangeControlDimensions::Request>& req,
                    const std::shared_ptr<
-                       moveit_msgs::srv::ChangeControlDimensions::Response>& res) {
+                       cmr_msgs::srv::ChangeControlDimensions::Response>& res) {
                 return changeControlDimensions(req, res);
             });
 
@@ -171,6 +171,9 @@ ServoCalcs::ServoCalcs(
     internal_joint_state_.position.resize(num_joints_);
     internal_joint_state_.velocity.resize(num_joints_);
     delta_theta_.setZero(num_joints_);
+    smoothing_positions_.resize(num_joints_);
+    smoothing_velocities_.setZero(num_joints_);
+    smoothing_accelerations_.setZero(num_joints_);
 
     for (std::size_t i = 0; i < num_joints_; ++i) {
         // A map for the indices of incoming joint commands
@@ -773,7 +776,7 @@ bool ServoCalcs::applyJointUpdate(const Eigen::ArrayXd& delta_theta,
         joint_state.position[i] += delta_theta[i];
     }
 
-    smoother_->doSmoothing(joint_state.position);
+    smoothJointPositions(joint_state.position);
 
     for (std::size_t i = 0; i < joint_state.position.size(); ++i) {
         // Calculate joint velocity
@@ -806,8 +809,25 @@ void ServoCalcs::insertRedundantPointsIntoTrajectory(
 
 void ServoCalcs::resetLowPassFilters(const sensor_msgs::msg::JointState& joint_state)
 {
-    smoother_->reset(joint_state.position);
+    smoothing_positions_ = Eigen::Map<const Eigen::VectorXd>(joint_state.position.data(), num_joints_);
+    smoothing_velocities_.setZero();
+    smoothing_accelerations_.setZero();
+    smoother_->reset(smoothing_positions_, smoothing_velocities_, smoothing_accelerations_);
     updated_filters_ = true;
+}
+
+void ServoCalcs::smoothJointPositions(std::vector<double>& positions)
+{
+    Eigen::Map<Eigen::VectorXd> output(positions.data(), num_joints_);
+    const Eigen::Map<const Eigen::VectorXd> current(original_joint_state_.position.data(), num_joints_);
+    smoothing_positions_ = output;
+    smoothing_velocities_ = (output - current) / parameters_->publish_period;
+    smoothing_accelerations_.setZero();
+    if (smoother_->doSmoothing(smoothing_positions_, smoothing_velocities_, smoothing_accelerations_)) {
+        output = smoothing_positions_;
+    } else {
+        output = current;
+    }
 }
 
 void ServoCalcs::composeJointTrajMessage(
@@ -905,7 +925,7 @@ void ServoCalcs::filteredHalt(
     // Set done_stopping_ flag
     assert(original_joint_state_.position.size() >= num_joints_);
     joint_trajectory.points[0].positions = original_joint_state_.position;
-    smoother_->doSmoothing(joint_trajectory.points[0].positions);
+    smoothJointPositions(joint_trajectory.points[0].positions);
     done_stopping_ = true;
     if (parameters_->publish_joint_velocities) {
         joint_trajectory.points[0].velocities = std::vector<double>(num_joints_, 0);
@@ -1212,8 +1232,8 @@ void ServoCalcs::collisionVelocityScaleCB(
 }
 
 void ServoCalcs::changeDriftDimensions(
-    const std::shared_ptr<moveit_msgs::srv::ChangeDriftDimensions::Request>& req,
-    const std::shared_ptr<moveit_msgs::srv::ChangeDriftDimensions::Response>& res)
+    const std::shared_ptr<cmr_msgs::srv::ChangeDriftDimensions::Request>& req,
+    const std::shared_ptr<cmr_msgs::srv::ChangeDriftDimensions::Response>& res)
 {
     drift_dimensions_[0] = req->drift_x_translation;
     drift_dimensions_[1] = req->drift_y_translation;
@@ -1226,8 +1246,8 @@ void ServoCalcs::changeDriftDimensions(
 }
 
 void ServoCalcs::changeControlDimensions(
-    const std::shared_ptr<moveit_msgs::srv::ChangeControlDimensions::Request>& req,
-    const std::shared_ptr<moveit_msgs::srv::ChangeControlDimensions::Response>& res)
+    const std::shared_ptr<cmr_msgs::srv::ChangeControlDimensions::Request>& req,
+    const std::shared_ptr<cmr_msgs::srv::ChangeControlDimensions::Response>& res)
 {
     control_dimensions_[0] = req->control_x_translation;
     control_dimensions_[1] = req->control_y_translation;

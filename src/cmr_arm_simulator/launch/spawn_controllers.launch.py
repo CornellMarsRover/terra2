@@ -1,7 +1,19 @@
-from moveit_configs_utils import MoveItConfigsBuilder
-from moveit_configs_utils.launches import generate_spawn_controllers_launch
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition, UnlessCondition
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
 
 
 def generate_launch_description():
-    moveit_config = MoveItConfigsBuilder("Arm", package_name="cmr_arm_simulator_moveit_config").to_moveit_configs()
-    return generate_spawn_controllers_launch(moveit_config)
+    end_effector_only = LaunchConfiguration('end_effector_only')
+    return LaunchDescription([
+        DeclareLaunchArgument('end_effector_only', default_value='false',
+                              description='Activate the wrist controller instead of the arm.'),
+        Node(package='controller_manager', executable='spawner',
+             arguments=['joint_state_broadcaster']),
+        Node(package='controller_manager', executable='spawner',
+             arguments=['main_arm_controller'], condition=UnlessCondition(end_effector_only)),
+        Node(package='controller_manager', executable='spawner',
+             arguments=['end_effector_controller'], condition=IfCondition(end_effector_only)),
+    ])

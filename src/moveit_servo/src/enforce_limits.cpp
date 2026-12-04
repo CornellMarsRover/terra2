@@ -37,7 +37,7 @@
  *      Author    : Brian O'Neil, Andy Zelenak, Blake Anderson, Tyler Weaver
  */
 
-#include <moveit/robot_model/joint_model_group.h>
+#include <moveit/robot_model/joint_model_group.hpp>
 
 #include <Eigen/Core>
 #include <moveit_servo/enforce_limits.hpp>

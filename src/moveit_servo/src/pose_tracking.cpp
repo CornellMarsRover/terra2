@@ -36,6 +36,7 @@
 #include <moveit_servo/servo_parameters.h>
 
 #include <chrono>
+#include <limits>
 using namespace std::literals;
 
 namespace
@@ -235,10 +236,14 @@ void PoseTracking::readROSParams()
 void PoseTracking::initializePID(const PIDConfig& pid_config,
                                  std::vector<control_toolbox::Pid>& pid_vector)
 {
-    bool use_anti_windup = true;
-    pid_vector.push_back(control_toolbox::Pid(
-        pid_config.k_p, pid_config.k_i, pid_config.k_d, pid_config.windup_limit,
-        -pid_config.windup_limit, use_anti_windup));
+    control_toolbox::AntiWindupStrategy anti_windup;
+    anti_windup.type = control_toolbox::AntiWindupStrategy::LEGACY;
+    anti_windup.legacy_antiwindup = true;
+    anti_windup.i_max = pid_config.windup_limit;
+    anti_windup.i_min = -pid_config.windup_limit;
+    const auto unlimited = std::numeric_limits<double>::infinity();
+    pid_vector.emplace_back(pid_config.k_p, pid_config.k_i, pid_config.k_d,
+                            unlimited, -unlimited, anti_windup);
 }
 
 bool PoseTracking::haveRecentTargetPose(const double timespan)
@@ -314,15 +319,15 @@ PoseTracking::calculateTwistCommand()
         msg->header.frame_id = target_pose_.header.frame_id;
 
         // Position
-        twist.linear.x = cartesian_position_pids_[0].computeCommand(
+        twist.linear.x = cartesian_position_pids_[0].compute_command(
             target_pose_.pose.position.x - command_frame_transform_.translation()(0),
-            loop_rate_.period().count());
-        twist.linear.y = cartesian_position_pids_[1].computeCommand(
+            loop_rate_.period());
+        twist.linear.y = cartesian_position_pids_[1].compute_command(
             target_pose_.pose.position.y - command_frame_transform_.translation()(1),
-            loop_rate_.period().count());
-        twist.linear.z = cartesian_position_pids_[2].computeCommand(
+            loop_rate_.period());
+        twist.linear.z = cartesian_position_pids_[2].compute_command(
             target_pose_.pose.position.z - command_frame_transform_.translation()(2),
-            loop_rate_.period().count());
+            loop_rate_.period());
 
         // Orientation algorithm:
         // - Find the orientation error as a quaternion: q_error = q_desired *
@@ -342,8 +347,8 @@ PoseTracking::calculateTwistCommand()
     // Cache the angular error, for rotation tolerance checking
     angular_error_ = axis_angle.angle();
 
-    double ang_vel_magnitude = cartesian_orientation_pids_[0].computeCommand(
-        *angular_error_, loop_rate_.period().count());
+    double ang_vel_magnitude = cartesian_orientation_pids_[0].compute_command(
+        *angular_error_, loop_rate_.period());
     twist.angular.x = ang_vel_magnitude * axis_angle.axis()[0];
     twist.angular.y = ang_vel_magnitude * axis_angle.axis()[1];
     twist.angular.z = ang_vel_magnitude * axis_angle.axis()[2];
@@ -419,11 +424,10 @@ void PoseTracking::getPIDErrors(double& x_error, double& y_error, double& z_erro
                                 double& orientation_error)
 {
     double dummy1, dummy2;
-    cartesian_position_pids_.at(0).getCurrentPIDErrors(x_error, dummy1, dummy2);
-    cartesian_position_pids_.at(1).getCurrentPIDErrors(y_error, dummy1, dummy2);
-    cartesian_position_pids_.at(2).getCurrentPIDErrors(z_error, dummy1, dummy2);
-    cartesian_orientation_pids_.at(0).getCurrentPIDErrors(orientation_error, dummy1,
-                                                          dummy2);
+    cartesian_position_pids_.at(0).get_current_pid_errors(x_error, dummy1, dummy2);
+    cartesian_position_pids_.at(1).get_current_pid_errors(y_error, dummy1, dummy2);
+    cartesian_position_pids_.at(2).get_current_pid_errors(z_error, dummy1, dummy2);
+    cartesian_orientation_pids_.at(0).get_current_pid_errors(orientation_error, dummy1, dummy2);
 }
 
 void PoseTracking::resetTargetPose()

@@ -35,6 +35,7 @@ def load_yaml(package_name, file_path):
 
 def generate_launch_description():
     enable_controller = LaunchConfiguration("enable_controller")
+    use_rviz = LaunchConfiguration("use_rviz")
 
     moveit_config = (
         MoveItConfigsBuilder("Arm", package_name="cmr_arm_simulator_moveit_config")
@@ -54,6 +55,7 @@ def generate_launch_description():
         package="rviz2",
         executable="rviz2",
         name="rviz2",
+        condition=IfCondition(use_rviz),
         output="log",
         arguments=["-d", rviz_config_file],
         parameters=[
@@ -71,7 +73,7 @@ def generate_launch_description():
     ros2_control_node = Node(
         package="controller_manager",
         executable="ros2_control_node",
-        parameters=[moveit_config.robot_description, ros2_controllers_path],
+        parameters=[ros2_controllers_path],
         output="screen",
     )
 
@@ -160,6 +162,7 @@ def generate_launch_description():
 
     return LaunchDescription(
         [
+            DeclareLaunchArgument("use_rviz", default_value="true"),
             DeclareLaunchArgument(
                 "enable_controller",
                 default_value="false",

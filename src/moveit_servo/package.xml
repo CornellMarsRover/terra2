@@ -23,17 +23,23 @@
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>moveit_common</depend>
 
+  <depend>cmr_msgs</depend>
   <depend>control_msgs</depend>
   <depend>control_toolbox</depend>
+  <depend>eigen3_cmake_module</depend>
   <depend>geometry_msgs</depend>
   <depend>moveit_msgs</depend>
   <depend>moveit_core</depend>
-  <depend>moveit_ros_planning_interface</depend>
+  <depend>moveit_ros_planning</depend>
   <depend>pluginlib</depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_components</depend>
   <depend>sensor_msgs</depend>
   <depend>std_msgs</depend>
   <depend>std_srvs</depend>
   <depend>tf2_eigen</depend>
+  <depend>tf2_geometry_msgs</depend>
+  <depend>tf2_ros</depend>
   <depend>trajectory_msgs</depend>
 
   <exec_depend>gripper_controllers</exec_depend>
@@ -41,7 +47,8 @@
   <exec_depend>joint_trajectory_controller</exec_depend>
   <exec_depend>joy</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
-  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>cmr_arm_simulator_moveit_config</exec_depend>
+  <exec_depend>cmr_controller_remote</exec_depend>
   <exec_depend>moveit_configs_utils</exec_depend>
   <exec_depend>launch_param_builder</exec_depend>
 
@@ -49,8 +56,7 @@
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
   <test_depend>controller_manager</test_depend>
-  <test_depend>moveit_resources_panda_moveit_config</test_depend>
-  <test_depend>ros_testing</test_depend>
+  <exec_depend>moveit_resources_panda_moveit_config</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

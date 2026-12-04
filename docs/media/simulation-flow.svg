@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="264" viewBox="0 0 960 264" role="img" aria-labelledby="title description">
+  <title id="title">Terra simulation base and rover interfaces</title>
+  <desc id="description">The smoke test connects Gazebo Harmonic to ROS autonomy through a clock bridge. The planned rover model will send sensor data and receive drive commands.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto" viewBox="0 0 8 6">
+      <path d="M0 0L7 3L0 6" fill="none" stroke="#4c6472" stroke-width="1.4"/>
+    </marker>
+  </defs>
+  <rect width="960" height="264" rx="16" fill="#f1f5f7"/>
+  <g font-family="system-ui,sans-serif" fill="#22343d" text-anchor="middle">
+    <text x="480" y="38" font-size="22" font-weight="700">Terra on ROS 2 Jazzy</text>
+    <g fill="#fff" stroke="#96adb5" stroke-width="1.5">
+      <rect x="36" y="68" width="240" height="77" rx="8"/>
+      <rect x="360" y="68" width="240" height="77" rx="8"/>
+      <rect x="684" y="68" width="240" height="77" rx="8"/>
+    </g>
+    <g font-size="17" font-weight="650">
+      <text x="156" y="99">Gazebo Harmonic</text>
+      <text x="480" y="99">ROS–Gazebo bridge</text>
+      <text x="804" y="99">ROS autonomy</text>
+    </g>
+    <g font-size="15" fill="#4c6472">
+      <text x="156" y="123">Empty world, headless</text>
+      <text x="480" y="123">/clock</text>
+      <text x="804" y="123">Seven nodes, pose output</text>
+    </g>
+    <rect x="230" y="184" width="500" height="54" rx="8" fill="#f1f5f7" stroke="#96adb5" stroke-width="1.5" stroke-dasharray="6 5"/>
+    <text x="480" y="207" font-size="16" font-weight="650">Planned full-rover model</text>
+    <text x="480" y="227" font-size="14" fill="#4c6472">Sensors, drive, arm, and payload</text>
+  </g>
+  <g stroke="#4c6472" stroke-width="1.6" fill="none" marker-end="url(#arrow)">
+    <path d="M292 107H342"/>
+    <path d="M616 107H666"/>
+    <path d="M156 154V211H213" stroke-dasharray="5 4"/>
+    <path d="M746 211H804V153" stroke-dasharray="5 4"/>
+  </g>
+</svg>

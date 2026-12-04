@@ -1,121 +1,58 @@
 # Terra
-[![Build and test](https://github.com/CornellMarsRover/terra2/actions/workflows/build-test.yaml/badge.svg?branch=main)](https://github.com/CornellMarsRover/terra2/actions/workflows/build-test.yaml)
 
-Terra contains all the code that is part of a ROS codebase and implements the brains of our devices. This main branch contains the current fully integrated and tested functionality for the rover.
+Terra runs the Cornell Mars Rover. This branch uses ROS 2 Jazzy on Ubuntu 24.04. It is the base for a full-rover simulation in Gazebo Harmonic.
 
-## Current Functionality
+![Gazebo, the ROS bridge, and the Terra autonomy nodes](docs/media/simulation-flow.svg)
 
-### RoverNet: [cmr_rovernet](./src/cmr_rovernet/)
-- **Description:** CMR controls stack (Jetson ↔ ECE) for arm control, drives control, and ECE feedback.
+See the physical rover in the team’s [2026 walkthrough](https://www.youtube.com/watch?v=rAKKBc-94Zk).
 
-### Controller Input: [cmr_controller_remote](./src/cmr_controller_remote/)
-- **Description:** PS5 controller input reception for data sent by team laptop over UDP.
-- **Flow:** Controller → Laptop → Jetson → `cmr_controller_remote` → `cmr_rovernet`.
+## Build and test
 
-### Arm URDF Data: [cmr_arm_sim](./src/cmr_arm_sim/)
-- **Description:** Hosts the Rover Arm's URDF for our Inverse Kinematics algorithms.
-- **Additional:** Includes a launch file to visualize the arm: [display.launch.py](./src/cmr_arm_sim/launch).
-
-### Arm Inverse Kinematics: [cmr_arm_simulator](./src/cmr_arm_simulator/)
-- **Description:** Contains the ROS2 MoveIt configs and basic launch files to implement IK for the rover's arm.
-
-### Arm PS5 Controller Control: [moveit_servo](./src/cmr_arm_simulator/)
-- **Description:** Initializes the IK algorithm, takes controller data from `cmr_controller_remote`, and outputs arm joint positions/velocities to `cmr_rovernet`.
-
-### Fabric Nodes: [cmr_fabric](./src/cmr_fabric/)
-- **Description:** Custom nodes with better fault handling and configuration management.
-- **Features:**
-  - Launch ROS nodes using a config folder with TOML files.
-  - Avoids manually launching each node.
-  - Example: `rovernet.launch.py` and the config folder in `cmr_rovernet`.
-
-### IMU Input: [cmr_imu](./src/cmr_imu)
-- **Description:** Pulls data from WitMotion's HWT905 IMU and feeds it into an IMU topic for other packages.
-
-### Custom Messages: [cmr_msgs](./src/cmr_msgs)
-- **Description:** Contains and initializes custom message types for CMR-specific node-to-node communication.
-
-### C++ Utility Functions: [cmr_utils](./src/cmr_utils)
-- **Description:** Custom functions to simplify C++ ROS2 development (not used much anymore).
-
-### Camera Integration: [cmr_cams](./src/cmr_cams)
-- **Description:** Contains the functiaonlity for using the Rover's cameras
-
-### GCS Bridge (Foxglove): [launch/gcs_bridge.launch.py](./launch/gcs_bridge.launch.py)
-- **Description:** Starts the Foxglove WebSocket bridge (`foxglove_bridge`) so
-  Foxglove Studio can connect to the rover. Used in place of `rosbridge_server`
-  — lower latency and speaks Foxglove's native WebSocket protocol.
-- **Install dep (Humble):** `sudo apt install ros-humble-foxglove-bridge`
-- **Launch:** `ros2 launch launch/gcs_bridge.launch.py`
-  - Optional args: `port:=8765 address:=0.0.0.0 tls:=false`
-- **Connection URL from Foxglove Studio:** `ws://<rover_ip>:8765`
-  (defaults; change with the `port` arg above).
-- **QoS overrides:** camera / image / point-cloud / IMU / pose topics are
-  forwarded with `BEST_EFFORT` and queue depth 1 so a stalled RF link cannot
-  back-pressure the bridge. Command and service topics stay on reliable QoS.
-  See the `BEST_EFFORT_TOPIC_REGEXES` list in the launch file.
-
-### Astrotech rover node: [src/astrotech_rover](./src/astrotech_rover)
-- **Description:** ROS 2 node for the Astrotech science payload. Runs the
-  **real hardware drivers by default** (auger moteus stack, CMR mixing
-  servo, TCD1340 Raman, SCD-30 environment); each can be swapped for a
-  simulation driver via a `URC_*_MOCK=1` env var for GUI development
-  without hardware. Interface contract:
-  [`src/astrotech_rover/config/astrotech_interfaces.yaml`](./src/astrotech_rover/config/astrotech_interfaces.yaml).
-- **Foxglove GUI** (panels + layouts) and the full operator/dev guide live
-  under [`gui/`](./gui/) — start with [`gui/README.md`](./gui/README.md).
-
-## Running / developing the Astrotech GUI
-
-One-time setup:
+Install [ROS 2 Jazzy](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html) on Ubuntu 24.04. From the repository root:
 
 ```bash
-colcon build --symlink-install --packages-select cmr_msgs astrotech_rover
-source install/setup.bash
+sudo apt-get update
+sudo apt-get install python3-colcon-common-extensions python3-rosdep
+test -e /etc/ros/rosdep/sources.list.d/20-default.list || sudo rosdep init
+rosdep update --rosdistro jazzy
+bash scripts/resolve_deps.sh
+bash scripts/build.sh
+bash scripts/test_wd.sh
 ```
 
-Real hardware (default — the normal rover command):
+The build includes all in-tree ROS packages. For an iterative build, pass `--packages-up-to PACKAGE` to the build script. For deployment builds, pass `--cmake-args -DBUILD_TESTING=OFF`.
+
+For C++ coverage, install `lcov` and run `bash scripts/test.sh --coverage` after the first build.
+
+## Run without hardware
 
 ```bash
-ros2 launch astrotech_rover astrotech.launch.py
+bash scripts/install_gazebo.sh
+bash scripts/smoke_sim.sh
 ```
 
-No hardware (GUI dev / demo — mock any or all features):
+The smoke test starts an empty world and checks the clock and autonomy graph. For the planned rover interfaces, see [simulation setup](docs/simulation.md).
+
+Use the existing Astrotech mock drivers to test the payload and Foxglove without connecting the rover.
 
 ```bash
-URC_AUGER_MOCK=1 URC_MIXING_SERVO_MOCK=1 URC_RAMAN_MOCK=1 URC_ENV_MOCK=1 \
+source /opt/ros/jazzy/setup.bash
+source install/local_setup.bash
+URC_AUGER_MOCK=1 URC_ANALYSIS_MOCK=1 URC_ENV_MOCK=1 \
   ros2 launch astrotech_rover astrotech.launch.py
 ```
 
-Both bring up `astrotech_node` plus the Foxglove bridge on
-`ws://localhost:8765`. Then connect Foxglove Studio and import a layout
-from [`gui/layouts/`](./gui/layouts/). First time, install the custom
-panels extension (`cd gui/extensions/urc-astrotech-panels && npm install
-&& npm run build && npm run local-install`, then relaunch Foxglove).
+Connect Foxglove Studio to `ws://localhost:8765`. See the [operator guide](gui/operator_guide.md) for the layouts, panel extension, and camera setup. The normal Astrotech launch uses the real drivers when the mock flags are absent.
 
-**Full launch / debug / camera / sensor-wiring guide:**
-[`gui/operator_guide.md`](./gui/operator_guide.md). **System overview and
-what's wired:** [`gui/README.md`](./gui/README.md).
+## Find the code
 
-> Camera *publishers* aren't part of `astrotech_rover`; they're launched
-> rover-side from [`src/cmr_cams/`](./src/cmr_cams/) (cmr_cv nodes) plus the
-> stereolabs `zed_wrapper`. Against a hardware-free dev launch the Foxglove
-> Image panels render but show "no messages on topic" — expected. See
-> the camera section of [`gui/operator_guide.md`](./gui/operator_guide.md).
+| Area | Packages and entry points |
+| --- | --- |
+| Drive and gamepad | [RoverNet](src/cmr_rovernet), [controller input](src/cmr_controller_remote), [controls](src/cmr_controls) |
+| Arm | [URDF](src/cmr_arm_sim), [MoveIt config and mock joints](src/cmr_arm_simulator), [Terra Servo and gamepad mapping](src/moveit_servo), [end effector](src/cmr_servo_control) |
+| Navigation | [State machine, localization, costmap, planners, and controller](src/autonomous_navigation), [GPS](src/cmr_rtkgps), [IMU](src/cmr_imu) |
+| Cameras and operator display | [Camera launches](src/cmr_cams), [perception](src/cmr_cv), [USB H.264 publisher](src/usb_camera_publisher), [ZED tools](src/cmr_zed), [Foxglove bridge](launch/gcs_bridge.launch.py) |
+| Payload and typing | [Astrotech](src/astrotech_rover), [autonomous typing](src/autonomous_typing_package) |
+| Common code | [ROS interfaces](src/cmr_msgs), [lifecycle and fault handling](src/cmr_fabric), [subprocess wrapper](src/cmr_fabric_wrappers), [C++ utilities](src/cmr_utils), [parameter GUI](src/cmr_param_gui) |
 
-A smoke test (build, launch, check topics/rates, call a service) is at
-[`src/astrotech_rover/scripts/smoke_test.sh`](./src/astrotech_rover/scripts/smoke_test.sh); run from the repo root
-on a ROS 2 Humble machine.
-
-## TODO Functionality
-
-- **Autonomous Navigation:** [cmr_navigation](./src/cmr_navigation/)
-- **GPS Functionality** (inside of cmr_navigation in old main, gps.py)
-- **Arm Autonomy**
-- **ArUco Tag Detection**
-- **Drives Simulation**
-- **AruCo Tag Navigation (Spiral Algorithm)**
-- **Bird's Eye View**
-- **Obstacle Detection:** [cmr_obstacle_data](./src/cmr_obstacle_data/)
-- **Drives GUI:** [cmr_param_gui](./src/cmr_param_gui/)
-- **Improved camera integration**
+For vendor dependencies and hardware video encoding, see [hardware setup](docs/hardware.md). For code and documentation work with agents, start at [AGENTS.md](AGENTS.md).

@@ -1,8 +1,15 @@
 import launch
 import launch_ros.actions
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration
+from launch_ros.parameter_descriptions import ParameterValue
 
 def generate_launch_description():
+    sim_parameters = {'real': False, 'use_sim_time': True}
+    visualize = ParameterValue(LaunchConfiguration('visualize'), value_type=bool)
     return launch.LaunchDescription([
+        launch.actions.DeclareLaunchArgument('visualize', default_value='false'),
+        launch.actions.DeclareLaunchArgument('with_led', default_value='false'),
         # Start state_machine & object detection nodes first
         launch_ros.actions.Node(
             package='autonomous_navigation',
@@ -23,7 +30,7 @@ def generate_launch_description():
             executable='led_node',
             name='led_node',
             output='screen',
-            parameters=[{}]
+            condition=IfCondition(LaunchConfiguration('with_led')),
         ),
 
         # Start localization after state_machine starts
@@ -63,7 +70,7 @@ def generate_launch_description():
                     executable='local_planner',
                     name='local_planner',
                     output='screen',
-                    parameters=[{'visualize': True, 'real': False}]
+                    parameters=[sim_parameters, {'visualize': visualize}]
                 ),
             ],
         ),
@@ -75,7 +82,7 @@ def generate_launch_description():
                     executable='global_planner',
                     name='global_planner',
                     output='screen',
-                    parameters=[{'real': False}]
+                    parameters=[sim_parameters]
                 ),
             ],
         ),
@@ -89,7 +96,7 @@ def generate_launch_description():
                     executable='controller',
                     name='controller',
                     output='screen',
-                    parameters=[{'real': False}]
+                    parameters=[sim_parameters]
                 ),
             ],
         ),

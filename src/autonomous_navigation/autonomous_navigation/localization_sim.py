@@ -2,6 +2,7 @@
 
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 
 from sensor_msgs.msg import NavSatFix, Imu
 from std_msgs.msg import Float32MultiArray
@@ -18,8 +19,7 @@ class LocalizationSim(Node):
     def __init__(self):
         super().__init__('localization_sim')
 
-        # Check if 'use_sim_time' is already set
-        use_sim_time = self.get_parameter_or('use_sim_time', True).value
+        use_sim_time = self.get_parameter('use_sim_time').value
         self.get_logger().info(f"Simulation time enabled: {use_sim_time}")
 
         # State for the Kalman filter: [north_position, west_position, north_velocity, west_velocity]
@@ -53,9 +53,9 @@ class LocalizationSim(Node):
         self.tf_broadcaster = TransformBroadcaster(self)
 
         # Subscriptions
-        self.create_subscription(NavSatFix, '/gps_exact', self.gps_odom_callback, 10)
-        self.create_subscription(NavSatFix, '/navsatfix', self.gps_map_callback, 10)
-        self.create_subscription(Imu, '/imu', self.imu_callback, 10)
+        self.create_subscription(NavSatFix, '/gps_exact', self.gps_odom_callback, qos_profile_sensor_data)
+        self.create_subscription(NavSatFix, '/navsatfix', self.gps_map_callback, qos_profile_sensor_data)
+        self.create_subscription(Imu, '/imu', self.imu_callback, qos_profile_sensor_data)
 
         # Timer for running the Kalman filter
         self.kalman_timer = self.create_timer(1.0 / 10.0, self.run_kalman_filter)  # 10 Hz

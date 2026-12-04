@@ -15,8 +15,6 @@ import math
 from collections import deque
 import heapq  # For priority queue in A*
 
-import rerun as rr
-
 class LocalPlannerNode(Node):
     def __init__(self):
         super().__init__('local_planner_node')
@@ -26,7 +24,6 @@ class LocalPlannerNode(Node):
         self.declare_parameter('real', True)  # False if running sim
         self.real = self.get_parameter('real').get_parameter_value().bool_value
         self.visualize = self.get_parameter('visualize').get_parameter_value().bool_value
-        self.visualize = True
         
         # ------------------------------------
         # Tunable parameters for cost-based path planning
@@ -105,10 +102,15 @@ class LocalPlannerNode(Node):
         self.ground_plane = []
 
         if self.visualize:
-            rr.init("planning", spawn=False)
-            rr.connect_tcp("192.168.1.101:9876")
-            #rr.init("planning", spawn=True)
-            self.redraw_timer = self.create_timer(0.2, self.plot_grid_rerun)
+            try:
+                import rerun
+            except ImportError:
+                self.get_logger().warning('Install rerun-sdk to visualize planning')
+            else:
+                self.rerun = rerun
+                rerun.init('planning', spawn=False)
+                rerun.connect_tcp('192.168.1.101:9876')
+                self.redraw_timer = self.create_timer(0.2, self.plot_grid_rerun)
 
     # -------------------------------------------------------------------------
     # Visualization
@@ -117,6 +119,7 @@ class LocalPlannerNode(Node):
         """
         Visualize current obstacles, path, and orientation via Rerun.
         """
+        rr = self.rerun
         points = []
         colors = []
         radii = []

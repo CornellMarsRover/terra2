@@ -2,6 +2,7 @@
 
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from message_filters import Subscriber, ApproximateTimeSynchronizer
 
@@ -38,7 +39,7 @@ class CostmapNode(Node):
             PointCloud2,
             '/camera/points',
             self.pointcloud_callback,
-            10
+            10 if self.real else qos_profile_sensor_data
         )
         self.pose_sub = self.create_subscription(
             TwistStamped,

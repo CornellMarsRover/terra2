@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
-import sys
-
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from std_msgs.msg import String
 from geometry_msgs.msg import Twist, TwistStamped
 from sensor_msgs.msg import Image, CameraInfo
 from cv_bridge import CvBridge
 import cv2
 import numpy as np
-import os
-from ament_index_python.packages import get_package_share_directory
 
 class ObjectDetectionNode(Node):
     def __init__(self):
@@ -24,13 +21,8 @@ class ObjectDetectionNode(Node):
         cell_size = self.get_parameter('tag_cell_size').value
         grid_size = self.get_parameter('tag_grid_size').value
         self.marker_length = cell_size * grid_size  # e.g. 0.10 m
-        model_path = os.path.join(
-            get_package_share_directory('autonomous_navigation'),
-            'best.pt'
-        )
-
-        # set to False if you want to read CameraInfo over the wire
-        self.real = True
+        # Simulation supplies its camera calibration through CameraInfo.
+        self.real = self.declare_parameter('real', True).value
 
         # state
         self.current_target_id = None
@@ -72,13 +64,13 @@ class ObjectDetectionNode(Node):
                 CameraInfo,
                 '/camera/camera_info',
                 self.cam_info_cb,
-                10
+                qos_profile_sensor_data
             )
             self.create_subscription(
                 Image,
                 '/camera/image_raw',
                 self.image_cb,
-                10
+                qos_profile_sensor_data
             )
         else:
             self.create_subscription(
@@ -95,15 +87,16 @@ class ObjectDetectionNode(Node):
             10
         )
 
-        # ArUco detector setup (OpenCV 4.7+ OO API)
-        self.aruco_dict = cv2.aruco.getPredefinedDictionary(
-            cv2.aruco.DICT_4X4_50
-        )
-        self.aruco_params = cv2.aruco.DetectorParameters()
-        self.aruco_detector = cv2.aruco.ArucoDetector(
-            self.aruco_dict,
-            self.aruco_params
-        )
+        aruco = cv2.aruco
+        dictionary = aruco.getPredefinedDictionary(aruco.DICT_4X4_50)
+        if hasattr(aruco, 'ArucoDetector'):
+            self.detect_markers = aruco.ArucoDetector(dictionary).detectMarkers
+        else:
+            # Ubuntu 24.04 ships OpenCV 4.6 with the function-based API.
+            parameters = aruco.DetectorParameters_create()
+            self.detect_markers = lambda image: aruco.detectMarkers(
+                image, dictionary, parameters=parameters
+            )
 
         self.object_ids = {
             "ar1": 2,
@@ -115,7 +108,7 @@ class ObjectDetectionNode(Node):
         self.mallet_pos = None
         self.bottle_pos = None
         self.curr_id = 2
-        self.get_logger().info("Object Detection Node initialized ooga booga")
+        self.get_logger().info('Object detection started')
     def name_cb(self, msg: String):
         name = msg.data
         #self.get_logger().info(f"{name}")
@@ -171,7 +164,7 @@ class ObjectDetectionNode(Node):
         gray   = cv2.cvtColor(cv_img, cv2.COLOR_BGR2GRAY)
 
         # detect all markers
-        corners, ids, _ = self.aruco_detector.detectMarkers(gray)
+        corners, ids, _ = self.detect_markers(gray)
         if ids is None or len(ids) == 0:
             return
 

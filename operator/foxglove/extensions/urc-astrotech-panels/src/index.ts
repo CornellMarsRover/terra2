@@ -7,7 +7,7 @@ import { initRamanSpectrumPanel } from "./panels/RamanSpectrum";
 import { initSnapshotsPanel } from "./panels/Snapshots";
 
 // Foxglove stores panel types as `${extensionDisplayName}.${panel.name}` for
-// these locally-installed panels. Keep gui/layouts/urc_astrotech_*.json in
+// these locally-installed panels. Keep operator/foxglove/layouts/urc_astrotech_*.json in
 // lockstep with this package's displayName:
 //   "URC Astrotech Panels.urc.auger_control"
 //   "URC Astrotech Panels.urc.analysis_sequence"

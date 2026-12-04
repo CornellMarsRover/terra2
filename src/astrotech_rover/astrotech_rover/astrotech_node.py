@@ -60,7 +60,7 @@ from rclpy.node import Node
 # the drivers/mock/ subpackage (see its README) and are opt-in.
 
 # Camera feeds are launched rover-side via src/cmr_cams/ (cmr_cv camera
-# nodes + stereolabs zed_wrapper); see gui/operator_guide.md.
+# nodes + stereolabs zed_wrapper); see operator/foxglove/operator_guide.md.
 
 
 _PACKAGE = "astrotech_rover"

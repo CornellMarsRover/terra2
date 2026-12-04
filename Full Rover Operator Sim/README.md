@@ -1,4 +1,4 @@
-# Full Rover MuJoCo sim
+# Full Rover Operator Sim
 
 Start here for full-rover simulation work. Each subsystem has its own folder for models, meshes, and notes. Put the combined rover scene here when it is ready.
 

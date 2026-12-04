@@ -1,6 +1,6 @@
 # Terra
 
-Terra runs the Cornell Mars Rover. Start in [Full Rover MuJoCo sim](<Full Rover MuJoCo sim/README.md>) for work on the 0596 arm, 0415 arm, drives, and optics.
+Terra runs the Cornell Mars Rover. Start in [Full Rover Operator Sim](<Full Rover Operator Sim/README.md>) for work on the 0596 arm, 0415 arm, drives, and optics.
 
 ## ROS and Gazebo reference
 
@@ -46,7 +46,18 @@ URC_AUGER_MOCK=1 URC_ANALYSIS_MOCK=1 URC_ENV_MOCK=1 \
   ros2 launch astrotech_rover astrotech.launch.py
 ```
 
-Connect Foxglove Studio to `ws://localhost:8765`. See the [operator guide](gui/operator_guide.md) for the layouts, panel extension, and camera setup. The normal Astrotech launch uses the real drivers when the mock flags are absent.
+Connect Foxglove Studio to `ws://localhost:8765`. See the [operator guide](operator/foxglove/operator_guide.md) for the layouts, panel extension, and camera setup. The normal Astrotech launch uses the real drivers when the mock flags are absent.
+
+## Find files outside the simulator
+
+| Folder | What it contains |
+| --- | --- |
+| [operator/](operator/README.md) | Foxglove layouts and base-station controllers |
+| [hardware/](hardware/README.md) | Preserved Moteus firmware and configuration files |
+| [tools/](tools/README.md) | Standalone typing and camera scripts, and test fixtures |
+| [docs/archive/](docs/archive/README.md) | Historical code index and a saved MoveIt cache |
+
+ROS packages stay in `src/`. Repository build scripts stay in `scripts/`. The existing `calib_dir/` and `drives.urdf` paths stay in place because the simulator documentation and camera packaging reference them.
 
 ## Find the code
 

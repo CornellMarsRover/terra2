@@ -62,7 +62,7 @@ First time on a machine, install the panels (then fully quit + relaunch
 Foxglove) — or use the hub's "Build + install Foxglove panels" button:
 
 ```bash
-cd gui/extensions/urc-astrotech-panels
+cd operator/foxglove/extensions/urc-astrotech-panels
 npm install && npm run build && npm run local-install
 ```
 
@@ -73,12 +73,12 @@ rover-side camera bring-up — is in [`operator_guide.md`](operator_guide.md).
 
 | Piece | Where | What it is |
 |---|---|---|
-| Foxglove panels | [`gui/extensions/urc-astrotech-panels/`](extensions/urc-astrotech-panels/) | The custom panels: auger, mixing servo, Raman, snapshots, analysis. |
-| Layouts | [`gui/layouts/`](layouts/) | `urc_astrotech_auger.json`, `urc_astrotech_analysis.json`. |
-| Rover node | [`src/astrotech_rover/`](../src/astrotech_rover/) | `astrotech_node` — one driver per piece of hardware. |
-| Messages | [`src/cmr_msgs/`](../src/cmr_msgs/) | `AugerCommand`/`AugerState`, `RamanSpectrum`, `EnvSample`, `SetMixingServoAngle`, `StartAnalysisSequence`/`AnalysisStatus`. |
-| Bridge | [`launch/gcs_bridge.launch.py`](../launch/gcs_bridge.launch.py) | The Foxglove WebSocket bridge. |
-| Cameras | [`src/cmr_cams/`](../src/cmr_cams/) | Launch + config for the rover-side camera drivers. |
+| Foxglove panels | [`operator/foxglove/extensions/urc-astrotech-panels/`](extensions/urc-astrotech-panels/) | The custom panels: auger, mixing servo, Raman, snapshots, analysis. |
+| Layouts | [`operator/foxglove/layouts/`](layouts/) | `urc_astrotech_auger.json`, `urc_astrotech_analysis.json`. |
+| Rover node | [`src/astrotech_rover/`](../../src/astrotech_rover/) | `astrotech_node` — one driver per piece of hardware. |
+| Messages | [`src/cmr_msgs/`](../../src/cmr_msgs/) | `AugerCommand`/`AugerState`, `RamanSpectrum`, `EnvSample`, `SetMixingServoAngle`, `StartAnalysisSequence`/`AnalysisStatus`. |
+| Bridge | [`launch/gcs_bridge.launch.py`](../../launch/gcs_bridge.launch.py) | The Foxglove WebSocket bridge. |
+| Cameras | [`src/cmr_cams/`](../../src/cmr_cams/) | Launch + config for the rover-side camera drivers. |
 
 ## The five panels
 
@@ -105,7 +105,7 @@ it at any camera that's currently publishing:
   zed_publisher_node`); if you run the stereolabs `zed_wrapper` instead, its
   left image is `/zed/zed_node/left/image_rect_color`.
 - **In the layout file:** the topic each panel starts on is the
-  `cameraTopic` field in the layout JSON ([`gui/layouts/`](layouts/)). The
+  `cameraTopic` field in the layout JSON ([`operator/foxglove/layouts/`](layouts/)). The
   auger layout defaults to `/cam11/image_raw` (auger cam) and the ZED left
   image (`/zed/image_left`); the analysis layout defaults to
   `/cam12/image_raw`. Edit those if you want a different default.
@@ -124,7 +124,7 @@ need any of it just to drive the rover — that's all in the operator guide.
 ## ROS topics & services
 
 The one place that defines all the names is
-[`src/astrotech_rover/config/astrotech_interfaces.yaml`](../src/astrotech_rover/config/astrotech_interfaces.yaml).
+[`src/astrotech_rover/config/astrotech_interfaces.yaml`](../../src/astrotech_rover/config/astrotech_interfaces.yaml).
 There's a matching copy on the TypeScript side in
 [`extensions/urc-astrotech-panels/src/interfaces.ts`](extensions/urc-astrotech-panels/src/interfaces.ts)
 — if you change one, change the other to match.
@@ -235,7 +235,7 @@ around:
    `/dev/serial/by-id/usb-mjbots_fdcanusb_8249C85D-if00`.
 
 The full notes on the vendored CAN library are in
-[`src/astrotech_rover/third_party/astrotech_canfd/API_NOTES.md`](../src/astrotech_rover/third_party/astrotech_canfd/API_NOTES.md).
+[`src/astrotech_rover/third_party/astrotech_canfd/API_NOTES.md`](../../src/astrotech_rover/third_party/astrotech_canfd/API_NOTES.md).
 
 ## Still to do
 
@@ -254,7 +254,7 @@ The full notes on the vendored CAN library are in
   and the config file.)
 - **Pumps + heater** — `analysis_real.py` now wraps the CMR_CANFD pumps +
   servos for the assay sequences (CAN map in
-  [`src/astrotech_rover/AnalysisFiles/`](../src/astrotech_rover/AnalysisFiles/):
+  [`src/astrotech_rover/AnalysisFiles/`](../../src/astrotech_rover/AnalysisFiles/):
   servo board `can_id=1`, BDC pump boards `18`/`20`/`21`), but it's untested on
   hardware and the heater devices aren't driven yet. See the API notes above.
 - **Bench-test the Raman and env drivers** — they're written but haven't
@@ -264,7 +264,7 @@ The full notes on the vendored CAN library are in
 
 ## Bench / debug scripts
 
-In [`src/astrotech_rover/scripts/`](../src/astrotech_rover/scripts/):
+In [`src/astrotech_rover/scripts/`](../../src/astrotech_rover/scripts/):
 
 - `auger_slight_move.py` — small moteus move, the first thing to try on a
   cold start.
@@ -286,7 +286,7 @@ If you're looking for a specific thing, here's the whole layout with a
 one-line note on what each file does.
 
 ```
-gui/                                         ← the GUI (this folder)
+operator/foxglove/                                         ← the GUI (this folder)
 ├── README.md                                this file
 ├── operator_guide.md                        short mission-day how-to (the Confluence page)
 ├── layouts/

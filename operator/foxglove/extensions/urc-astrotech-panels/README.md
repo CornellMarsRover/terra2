@@ -63,13 +63,13 @@ and update every layout that references the old prefix.
 All topic, service, and action names are centralized in
 [`src/interfaces.ts`](src/interfaces.ts). That file is a hand-written
 mirror of
-[`src/astrotech_rover/config/astrotech_interfaces.yaml`](../../../src/astrotech_rover/config/astrotech_interfaces.yaml),
+[`src/astrotech_rover/config/astrotech_interfaces.yaml`](../../../../src/astrotech_rover/config/astrotech_interfaces.yaml),
 which is the real source of truth. Keep them in sync manually.
 
 ## Develop
 
 ```bash
-cd gui/extensions/urc-astrotech-panels
+cd operator/foxglove/extensions/urc-astrotech-panels
 npm install
 npm run build
 npm run local-install
@@ -128,6 +128,6 @@ from file*.
   flip the `CW_DIR` / `CCW_DIR` constants in
   [`src/panels/AugerControl.tsx`](src/panels/AugerControl.tsx) if needed.
 - Camera feeds are wired in via Foxglove's built-in **Image** panel
-  (referenced from the layout JSONs at `gui/layouts/`); the camera
+  (referenced from the layout JSONs at `operator/foxglove/layouts/`); the camera
   publishers themselves live in `src/cmr_cams/` (the rover-side ROS
   pipeline).

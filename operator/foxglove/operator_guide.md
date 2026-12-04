@@ -93,7 +93,7 @@ flags `URC_AUGER_MOCK=1 URC_MIXING_SERVO_MOCK=1 URC_RAMAN_MOCK=1 URC_ENV_MOCK=1 
 **First time only — install the panels:**
 
 ```
-cd gui/extensions/urc-astrotech-panels
+cd operator/foxglove/extensions/urc-astrotech-panels
 npm install && npm run build && npm run local-install
 ```
 

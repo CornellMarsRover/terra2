@@ -25,7 +25,7 @@ the rover computer one of four ways -- set ``env.real_connection`` in
                   boards where ``board.I2C()`` isn't defined.
 
 **If the sensor doesn't show up, that connection setting is the first
-thing to change.** See gui/operator_guide.md ("Wiring the SCD-30").
+thing to change.** See operator/foxglove/operator_guide.md ("Wiring the SCD-30").
 
 Sampling
 --------
@@ -76,7 +76,7 @@ class RealEnvDriver:
                 f"RealEnvDriver: sensor init failed ({self._init_error}). "
                 "Driver will idle and publish nothing -- check the "
                 "env.real_connection setting and wiring "
-                "(see gui/operator_guide.md)."
+                "(see operator/foxglove/operator_guide.md)."
             )
             return
 

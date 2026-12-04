@@ -9,7 +9,7 @@ Imported from [Oaizer/arm0596-ik at `c265cc3`](https://github.com/Oaizer/arm0596
 With Pixi installed, run this from the Terra root in Windows PowerShell:
 
 ```powershell
-Set-Location -LiteralPath 'Full Rover MuJoCo sim/0596 arm'
+Set-Location -LiteralPath 'Full Rover Operator Sim/0596 arm'
 pixi install
 $env:ROS_DOMAIN_ID = '59'
 $env:ROS_AUTOMATIC_DISCOVERY_RANGE = 'LOCALHOST'
@@ -24,5 +24,5 @@ To build the ROS description package from the Terra root:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-colcon build --base-paths 'Full Rover MuJoCo sim/0596 arm/arm_0596_description' --packages-select arm_0596_description
+colcon build --base-paths 'Full Rover Operator Sim/0596 arm/arm_0596_description' --packages-select arm_0596_description
 ```

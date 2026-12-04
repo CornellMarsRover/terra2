@@ -42,7 +42,7 @@ We then compute, per pixel p:
 If ``real_calibration`` is absent, the x-axis is the **pixel index**
 (0..n_points-1) -- the plot still works, peaks just aren't in cm⁻¹ until
 Astrotech provides the polynomial + laser wavelength. Generate it from known
-peaks with scripts/raman_calibrate.py; see gui/operator_guide.md ("Calibrate
+peaks with scripts/raman_calibrate.py; see operator/foxglove/operator_guide.md ("Calibrate
 the Raman spectrometer").
 
 Dependency: ``pyserial`` (``/usr/bin/python3 -m pip install --user pyserial``).
@@ -97,7 +97,7 @@ class RealRamanDriver:
             node.get_logger().error(
                 f"RealRamanDriver: could not open {self._port} @ {self._baud} "
                 f"({exc}). Driver will idle and publish nothing -- check "
-                "raman.real_port / wiring (see gui/operator_guide.md)."
+                "raman.real_port / wiring (see operator/foxglove/operator_guide.md)."
             )
             return
 

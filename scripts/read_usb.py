@@ -72,6 +72,7 @@ def read_usb_file():
     # Case 2: fallback locations
     candidates = [
         Path.cwd() / "test.txt",
+        Path(__file__).resolve().parents[1] / "tools" / "fixtures" / "usb-test.txt",
         Path(os.environ.get("COLCON_PREFIX_PATH", "").split(":")[0]).parent / "text.txt"
         if os.environ.get("COLCON_PREFIX_PATH") else None,
         Path(__file__).resolve().parents[3] / "text.txt",

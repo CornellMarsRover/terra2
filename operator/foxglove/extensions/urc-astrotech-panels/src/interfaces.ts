@@ -91,4 +91,4 @@ export const Snapshot = {
 // nodes for /camN/image_raw + stereolabs zed_wrapper for /zed/...).
 // Foxglove uses its built-in Image panel referencing those topics
 // directly from the layout JSONs; the extension does not own a camera
-// registry. See gui/operator_guide.md for the four-terminal bring-up.
+// registry. See operator/foxglove/operator_guide.md for the four-terminal bring-up.

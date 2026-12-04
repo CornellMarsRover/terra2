@@ -7,7 +7,7 @@
 # `TODO:` comment inline; ping the project lead if one bites.
 #
 # The TypeScript mirror of this file lives at
-# gui/extensions/urc-astrotech-panels/src/interfaces.ts. Keep the two in sync
+# operator/foxglove/extensions/urc-astrotech-panels/src/interfaces.ts. Keep the two in sync
 # manually — the file is small (<50 lines of TS) and runtime YAML parsing in
 # the browser is not worth the dependency.
 
@@ -101,7 +101,7 @@ raman:
   real_length_tolerance: 8  # accept frames within +/- this many of n_points
   # Optional pixel->wavenumber calibration. Omit/comment out to plot the
   # raw pixel-index x-axis. To generate the polynomial from known peaks, run
-  # scripts/raman_calibrate.py; see gui/operator_guide.md ("Calibrate the
+  # scripts/raman_calibrate.py; see operator/foxglove/operator_guide.md ("Calibrate the
   # Raman spectrometer"). Coeffs are ASCENDING:
   #   wavelength_nm = c0 + c1*p + c2*p^2
   #   shift_cm_inv  = (1/laser_nm - 1/wavelength_nm) * 1e7
@@ -121,7 +121,7 @@ env:
   #   ft232h     -> FT232H USB->I2C bridge (sets BLINKA_FT232H=1)
   #   jetson_i2c -> SCD-30 on the Jetson's I2C pins (board.I2C())
   #   busio      -> explicit busio.I2C(board.SCL, board.SDA)
-  # See gui/operator_guide.md ("Wiring the SCD-30").
+  # See operator/foxglove/operator_guide.md ("Wiring the SCD-30").
   real_connection: mcp2221
   real_measurement_interval_s: 2   # SCD-30 minimum is 2 s (~0.5 Hz)
 
@@ -141,6 +141,6 @@ snapshot:
 # Camera feeds aren't published by the mock — the cmr_cv camera nodes
 # launched by src/cmr_cams/launch/default.launch.py (rover-side) own
 # /camN/image_raw, and the stereolabs zed_wrapper owns the ZED topics.
-# See gui/operator_guide.md for the four-terminal bring-up procedure.
+# See operator/foxglove/operator_guide.md for the four-terminal bring-up procedure.
 # Foxglove uses its built-in Image panel; the layouts pre-fill the
 # topic IDs (/cam11, /cam12, /zed/zed_node/left/image_rect_color).

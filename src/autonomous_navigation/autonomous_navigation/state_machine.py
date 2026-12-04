@@ -110,10 +110,11 @@ class StateMachineNode(Node):
             Float32MultiArray,
             '/autonomy/target/global', 10
         )
-        self.local_pub = self.create_publisher(
-            Float32MultiArray,
-            '/autonomy/target/local', 10
-        )
+        self.local_pub = None
+        if self.declare_parameter('publish_local_target', True).value:
+            self.local_pub = self.create_publisher(
+                Float32MultiArray, '/autonomy/target/local', 10
+            )
         self.name_pub = self.create_publisher(
             String,
             '/autonomy/target_object/name', 10
@@ -288,18 +289,14 @@ class StateMachineNode(Node):
         return pts
 
     def publish_targets(self):
-        local_msg = Float32MultiArray()
-        local_msg.data = [
+        target = Float32MultiArray()
+        target.data = [
             float(self.target_position[0]),
             float(self.target_position[1])
         ]
-        global_msg = Float32MultiArray()
-        global_msg.data = [
-            float(self.target_position[0]),
-            float(self.target_position[1])
-        ]
-        self.local_pub.publish(local_msg)
-        self.global_pub.publish(global_msg)
+        if self.local_pub is not None:
+            self.local_pub.publish(target)
+        self.global_pub.publish(target)
 
     def publish_target_name(self):
         m = String()

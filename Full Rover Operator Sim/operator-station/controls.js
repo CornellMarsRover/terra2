@@ -1,8 +1,15 @@
+import roverGeometry from '../drives/rover_base_description/rover_base.json' with {type: 'json'};
+
+export {roverGeometry};
+export const moduleNames = ['front_left', 'front_right', 'rear_left', 'rear_right'];
+export const wheelPositions = moduleNames.map(name => roverGeometry.corners[name].steer_xyz.slice(0, 2));
+const radii = moduleNames.map(name => roverGeometry.corners[name].radius);
+
 export const limits = {speed: 1.25, yaw: 1.4, arm: 0.14, roll: 0.85, grip: 0.65};
 export const idle = () => ({x:0,y:0,w:0,dx:0,dy:0,dz:0,roll:0,forearm:0,grip:0});
 export const clamp = (v,a,b) => Math.min(b,Math.max(a,v));
 export const wrap = a => Math.atan2(Math.sin(a),Math.cos(a));
-export const wheelPositions = [[.34,.29],[.34,-.29],[-.34,.29],[-.34,-.29]];
+
 
 export function stick(x,y,d=.14) {
   const n=Math.hypot(x,y);
@@ -51,4 +58,12 @@ export function swerve({x,y,w}, previous=[0,0,0,0]) {
   });
   const scale=Math.min(1, limits.speed/Math.max(1e-6,...modules.map(m=>Math.abs(m.speed))));
   return {modules:modules.map(m=>({...m,speed:m.speed*scale})),scale};
+}
+
+// Roll is integrated by the motion model, independently of the display frame rate.
+export function advanceRoll(modules, previous, dt) {
+  return modules.map((wheel, i) => ({
+    ...wheel,
+    roll: wrap((previous[i].roll ?? 0) + wheel.speed * dt / radii[i]),
+  }));
 }

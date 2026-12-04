@@ -1,4 +1,5 @@
 """Simulation-only 0596 arm and four-module swerve model. SI units."""
+import json
 import math
 import sys
 from pathlib import Path
@@ -10,7 +11,13 @@ sys.path.insert(0, str(ARM_DIR))
 from arm_0596_ik import Arm  # Reuse the exported URDF chain and analytic Jacobian.
 
 URDF = ARM_DIR / "arm_0596_description" / "urdf" / "arm_0596.urdf"
-MODULES = ((.34, .29), (.34, -.29), (-.34, .29), (-.34, -.29))
+BASE_CONFIG = ARM_DIR.parent / "drives" / "rover_base_description" / "rover_base.json"
+GEOMETRY = json.loads(BASE_CONFIG.read_text(encoding="utf-8"))
+MODULE_NAMES = ("front_left", "front_right", "rear_left", "rear_right")
+MODULES = tuple(GEOMETRY["corners"][name]["steer_xyz"][:2] for name in MODULE_NAMES)
+RADII = tuple(GEOMETRY["corners"][name]["radius"] for name in MODULE_NAMES)
+ARM_MOUNT = GEOMETRY["arm_mount"]
+ARM_MOUNT_YAW = GEOMETRY["arm_mount_yaw"]
 FIELDS = ("x", "y", "w", "dx", "dy", "dz", "roll", "forearm", "grip")
 SCALES = (1.25, 1.25, 1.4, .14, .14, .14, .85, .85, .65)
 EMPTY = dict.fromkeys(FIELDS, 0.0)
@@ -56,7 +63,7 @@ class Sim:
         self.q = np.array([0., -.35, .7, 0., -.4, 0.])
         self.x = self.y = self.heading = 0.
         self.grip = .45
-        self.modules = [{"angle": 0., "speed": 0.} for _ in MODULES]
+        self.modules = [{"angle": 0., "speed": 0., "roll": 0.} for _ in MODULES]
         self.limited = False
         self.twist = [0., 0., 0.]
 
@@ -101,7 +108,10 @@ class Sim:
         dt = max(0., min(dt, .05))
         cmd = {key: safe_number(raw.get(key), scale) for key, scale in zip(FIELDS, SCALES, strict=True)}
         output = cmd if mode == "drive" else EMPTY
-        self.modules, scale = steer(output, self.modules)
+        previous = self.modules
+        self.modules, scale = steer(output, previous)
+        for old, wheel, radius in zip(previous, self.modules, RADII, strict=True):
+            wheel["roll"] = math.remainder(old["roll"] + wheel["speed"] * dt / radius, math.tau)
         self.twist = [output[key] * scale for key in ("x", "y", "w")]
         vx, vy, w = self.twist
         c, s = math.cos(self.heading), math.sin(self.heading)

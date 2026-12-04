@@ -1,7 +1,7 @@
 import {Vector3} from 'three';
 import {rosClient} from './ros_client.js';
 import {buildScene} from './scene.js';
-import {clamp,createController,idle,limits,swerve} from './controls.js';
+import {advanceRoll,clamp,createController,idle,limits,swerve} from './controls.js';
 import {fk,jointBounds,stepIK} from './arm.js';
 
 const $=s=>document.querySelector(s);
@@ -18,7 +18,7 @@ if(remote) $('#sim-label').textContent='ROS SIM ONLY';
 const twin=$('#twin-canvas'), cams=new Map(), sliders=[];
 let scene;
 try {scene=buildScene();}catch(err){sceneStatus.textContent='WebGL unavailable: '+err.message;throw err;}
-scene.ready.then(()=>sceneStatus.textContent='0596 CAD meshes loaded').catch(err=>sceneStatus.textContent='Mesh load failed: '+err.message);
+scene.ready.then(()=>sceneStatus.textContent='DRV-0706 chassis and 0596 arm loaded').catch(err=>sceneStatus.textContent='Mesh load failed: '+err.message);
 for(const name of scene.feeds.keys()){
   const card=document.createElement('article');card.className='feed';
   const heading=document.createElement('label');heading.textContent=name;
@@ -126,7 +126,7 @@ function update(t){
     void ros.update(t,active?mode:'stop',out);
   }else{
     const {modules,scale}=swerve(out,state.wheels.map(w=>w.angle));
-    state.wheels=modules;
+    state.wheels=advanceRoll(modules,state.wheels,dt);
     const h=state.heading, cos=Math.cos(h),sin=Math.sin(h);
     state.x+=(cos*out.x-sin*out.y)*dt*scale;state.y+=(sin*out.x+cos*out.y)*dt*scale;
     state.heading+=out.w*dt*scale;
@@ -148,7 +148,7 @@ function update(t){
       output.textContent=angleDisplay(state.q[i]).toFixed(1)+'°';
     });
     const tip=fk(scene.chain,state.q).point.toArray().map(x=>x.toFixed(3));
-    $('#tcp').textContent='XYZ '+tip.join(' / ')+' m · grip '+Math.round(state.grip*100)+'%'+(state.limited?' · reach limited':'');
+    $('#tcp').textContent='Arm-base XYZ '+tip.join(' / ')+' m · grip '+Math.round(state.grip*100)+'%'+(state.limited?' · reach limited':'');
   }
   if(!document.hidden && t-(update.lastDraw??-Infinity)>=40){
     update.lastDraw=t;

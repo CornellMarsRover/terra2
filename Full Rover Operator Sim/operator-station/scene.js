@@ -1,9 +1,43 @@
 import * as T from 'three';
 import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import urdf from '../0596 arm/arm_0596_description/urdf/arm_0596.urdf?raw';
-import {wheelPositions} from './controls.js';
+import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
+import {moduleNames, roverGeometry} from './controls.js';
 
-const files=import.meta.glob('./meshes-preview/*.stl',{eager:true,query:'?url',import:'default'});
+const meshFiles = import.meta.glob('../drives/rover_base_description/meshes/*.obj',
+  {eager: true, query: '?url', import: 'default'});
+
+function makeBase(rover) {
+  const links = {sim_chassis: rover};
+  const wheels = moduleNames.map(name => {
+    const corner = roverGeometry.corners[name];
+    const steer = new T.Group(), roll = new T.Group();
+    steer.name = name + '_steer';
+    roll.name = name + '_wheel';
+    steer.position.set(...corner.steer_xyz);
+    roll.position.set(...corner.hub_from_steer);
+    rover.add(steer);
+    steer.add(roll);
+    links[steer.name] = steer;
+    links[roll.name] = roll;
+    return {steer, roll};
+  });
+
+  const loader = new OBJLoader();
+  const ready = Promise.all(Object.entries(roverGeometry.meshes).flatMap(([link, entries]) =>
+    entries.map(async ({file, rgba}) => {
+      const group = await loader.loadAsync(meshFiles['../drives/rover_base_description/' + file]);
+      const rgb = rgba.split(/\s+/).slice(0, 3).map(Number);
+      const material = new T.MeshStandardMaterial({color: new T.Color(...rgb), roughness: 0.78});
+      group.traverse(child => { if (child.isMesh) child.material = material; });
+      links[link].add(group);
+    })
+  ));
+  return {wheels, ready};
+}
+
+
+const files=import.meta.glob('../0596 arm/arm_0596_description/meshes/*.stl',{eager:true,query:'?url',import:'default'});
 const V=(x,y,z)=>new T.Vector3(x,y,z);
 const xyz=(node,attr,defaultValue='0 0 0')=>(node?.getAttribute(attr)??defaultValue).trim().split(/\s+/).map(Number);
 const rot=(angles)=>new T.Quaternion().setFromEuler(new T.Euler(...angles,'ZYX'));
@@ -60,15 +94,11 @@ export function buildScene(){
   }
 
   const rover=new T.Group();scene.add(rover);
-  const deck=mesh(new T.BoxGeometry(.84,.53,.155),0x576971);deck.position.z=.255;rover.add(deck);
-  const plate=mesh(new T.BoxGeometry(.7,.48,.045),0x9a6b43);plate.position.z=.353;rover.add(plate);
-  const wheels=wheelPositions.map(([x,y])=>{
-    const group=new T.Group();group.position.set(x,y,.145);rover.add(group);
-    const tire=mesh(new T.CylinderGeometry(.145,.145,.095,28),0x181d20);group.add(tire);
-    const hub=mesh(new T.CylinderGeometry(.075,.075,.104,18),0x81919b);group.add(hub);
-    return group;
-  });
-  const armRoot=new T.Group();armRoot.position.set(.11,0,.38);rover.add(armRoot);
+  const base = makeBase(rover);
+  const armRoot = new T.Group();
+  armRoot.position.set(...roverGeometry.arm_mount);
+  armRoot.rotation.z = roverGeometry.arm_mount_yaw;
+  rover.add(armRoot);
   const arm=makeArm(armRoot);
   const fingers=[-1,1].map(i=>{
     const m=mesh(new T.BoxGeometry(.085,.014,.022),0xd8a978);arm.tip.add(m);return [i,m];
@@ -78,15 +108,15 @@ export function buildScene(){
     cam.position.set(...position);cam.lookAt(...target);parent.add(cam);return [name,cam];
   }
   const feeds=new Map([
-    camera(rover,'Front', [.45,0,.46],[2.3,0,.23],78),
-    camera(rover,'Rear',[-.46,0,.42],[-2,0,.19],76),
+    camera(rover,'Front', [.49,0,.69],[2.3,0,.23],78),
+    camera(rover,'Rear',[-.49,0,.67],[-2,0,.19],76),
     camera(arm.tip,'Wrist',[.1,0,.06],[1.3,0,0],66),
-    camera(rover,'Mast',[-.24,0,.64],[2.6,0,.15],82),
-    camera(rover,'Left',[-.1,.28,.45],[.3,2,.05],78),
-    camera(rover,'Right',[-.1,-.28,.45],[.3,-2,.05],78),
+    camera(rover,'Mast',[.26,-.145,1.80],[3,-.145,.35],82),
+    camera(rover,'Left',[-.1,.49,.66],[.3,2,.05],78),
+    camera(rover,'Right',[-.1,-.49,.66],[.3,-2,.05],78),
   ]);
   const chase=new T.PerspectiveCamera(42,1,.045,75);chase.up.set(0,0,1);
-  let viewAngle=-.88,viewTilt=.55,viewDistance=2.75;
+  let viewAngle=-2.0,viewTilt=.38,viewDistance=3.25;
   function renderCanvas(canvas,camera,size){
     const width=size?.[0]??Math.max(1,Math.min(1400,Math.round(canvas.clientWidth)));
     const height=size?.[1]??Math.max(1,Math.min(850,Math.round(canvas.clientHeight)));
@@ -99,19 +129,24 @@ export function buildScene(){
     canvas.getContext('2d',{alpha:false}).drawImage(renderer.domElement,0,0);
   }
   return {
-    chain:arm.chain,ready:arm.ready,feeds,
+    chain:arm.chain,ready:Promise.all([base.ready,arm.ready]),feeds,
     capture(canvas,index){renderCanvas(canvas,[...feeds.values()][index],[640,480]);},
-    orbit(dx,dy){viewAngle-=dx*.008;viewTilt=T.MathUtils.clamp(viewTilt+dy*.006,.17,1.3);},
+    orbit(dx,dy){viewAngle-=dx*.008;viewTilt=T.MathUtils.clamp(viewTilt+dy*.006,0,Math.PI/2-.0001);},
     zoom(delta){viewDistance=T.MathUtils.clamp(viewDistance*Math.exp(delta*.001),1.1,8);},
     draw(state,twin,cams){
       rover.position.set(state.x,state.y,0);rover.rotation.z=state.heading;
-      wheels.forEach((g,i)=>{g.rotation.z=state.wheels[i].angle;});
+      base.wheels.forEach(({steer, roll}, i) => {
+        steer.rotation.z = state.wheels[i].angle;
+        roll.rotation.y = state.wheels[i].roll ?? 0;
+      });
       arm.pivots.forEach((pivot,i)=>pivot.quaternion.setFromAxisAngle(arm.chain[i].axis,state.q[i]));
       fingers.forEach(([side,f])=>f.position.set(.065, side*(.016+.044*state.grip),0));
       if(twin?.clientWidth){
         const a=state.heading+viewAngle;
-        chase.position.set(state.x+Math.cos(a)*viewDistance,state.y+Math.sin(a)*viewDistance,viewTilt*viewDistance);
-        chase.lookAt(state.x,state.y,.46);renderCanvas(twin,chase);
+        const horizontal = viewDistance * Math.cos(viewTilt);
+        chase.position.set(state.x + horizontal * Math.cos(a), state.y + horizontal * Math.sin(a),
+          .62 + viewDistance * Math.sin(viewTilt));
+        chase.lookAt(state.x,state.y,.62);renderCanvas(twin,chase);
       }
       cams.forEach((canvas,name)=>{if(canvas.clientWidth)renderCanvas(canvas,feeds.get(name));});
     }

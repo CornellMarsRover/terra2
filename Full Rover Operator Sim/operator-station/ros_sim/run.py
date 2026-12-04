@@ -7,7 +7,7 @@ from threading import Thread
 from time import monotonic
 
 from gateway import CAMERAS, Gateway, make_server
-from model import Sim
+from model import ARM_MOUNT, ARM_MOUNT_YAW, MODULE_NAMES, RADII, Sim
 
 WIDTH, HEIGHT = 640, 480
 
@@ -131,9 +131,9 @@ def main():
             self.joint_pub.publish(js)
             wheels = JointState()
             wheels.header.stamp = self.stamp
-            wheels.name = ["front_left", "front_right", "rear_left", "rear_right"]
+            wheels.name = list(MODULE_NAMES)
             wheels.position = [m["angle"] for m in state["wheels"]]
-            wheels.velocity = [m["speed"] / .145 for m in state["wheels"]]
+            wheels.velocity = [m["speed"] / radius for m, radius in zip(state["wheels"], RADII, strict=True)]
             self.wheel_pub.publish(wheels)
             odom = Odometry()
             odom.header.stamp = self.stamp
@@ -150,8 +150,10 @@ def main():
             mount = TransformStamped()
             mount.header.stamp = self.stamp
             mount.header.frame_id, mount.child_frame_id = "sim_chassis", "base_link"
-            mount.transform.translation.x, mount.transform.translation.z = .11, .38
-            mount.transform.rotation.w = 1.
+            offset = mount.transform.translation
+            offset.x, offset.y, offset.z = ARM_MOUNT
+            mount.transform.rotation.z = sin(ARM_MOUNT_YAW / 2)
+            mount.transform.rotation.w = cos(ARM_MOUNT_YAW / 2)
             self.tf.sendTransform([transform, mount])
             with self.gateway.lock:
                 self.gateway.state = state

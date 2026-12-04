@@ -9,7 +9,7 @@ import unittest
 import numpy as np
 
 from gateway import CAMERAS, Gateway, make_server
-from model import Sim, EMPTY, MODULES, steer
+from model import Sim, EMPTY, MODULES, RADII, steer
 
 OWNER = "test-operator-01"
 
@@ -36,6 +36,15 @@ class ModelTests(unittest.TestCase):
         self.sim.tick({"x": 1., "dz": .10}, "arm", .05)
         self.assertAlmostEqual(self.sim.x, .05)
         self.assertFalse(np.array_equal(self.sim.q, q))
+
+    def test_reverse_and_stop_preserve_wheel_phase(self):
+        self.sim.tick({"x": -1.0}, "drive", 0.04)
+        rolling = self.sim.snapshot()["wheels"]
+        self.sim.tick({}, "stop", 0.04)
+        for wheel, stopped, radius in zip(rolling, self.sim.modules, RADII, strict=True):
+            self.assertAlmostEqual(wheel["angle"], 0.0)
+            self.assertAlmostEqual(wheel["roll"], -0.04 / radius)
+            self.assertAlmostEqual(stopped["roll"], wheel["roll"])
 
     def test_0596_nudge(self):
         before = self.sim.arm.forward(self.sim.q)[0]

@@ -20,18 +20,24 @@ Open the printed local URL in Chrome or Edge. Connect a DualShock 4 by USB or Bl
 
 The **Drive** tab shows the rover, preview feeds, and the four wheel commands. **Arm** shows the twin with Cartesian nudge buttons and six individual joint sliders under FK. **Cameras** gives the feeds the full workspace. While that tab is open, L1 still switches the controller mode without leaving the wall. Without a gamepad, use WASD and Q/E in Drive. Pause, focus loss, and gamepad disconnect stop gamepad motion; motion does not carry over between modes.
 
-The station uses the existing 0596 URDF and reduced render copies of its STL meshes. The originals are unchanged. Regenerate the copies with `uv run --no-project --with numpy --with trimesh --with fast-simplification python make_preview_meshes.py`; do not use them as clearance or collision geometry. The drive is a no-slip kinematic preview with placeholder geometry; it does not model traction, collisions, or steering dynamics. The 0596 Cartesian solver controls position, not tool attitude. J4 and J6 are independent roll inputs; J4 can shift the tool when the solver cannot compensate. The shoulder slider reads degrees from the lower arm’s vertical position and stops at ±90°. Both FK and IK enforce that cap. Other joints retain ±180° preview bounds. These are not hardware limits. The gripper and the four camera mounts/lenses are placeholders. The preview cameras render the same scene as the twin; they are not calibrated camera or LiDAR simulations. No 0415 arm model is wired in.
+The station loads the seven original 0596 STL files named by its URDF. The full-resolution files total about 71 MB. The drive is a no-slip kinematic preview with DRV-0706 visual geometry; it does not model traction, collisions, or steering dynamics. The 0596 Cartesian solver controls position, not tool attitude. J4 and J6 are independent roll inputs; J4 can shift the tool when the solver cannot compensate. The shoulder slider reads degrees from the lower arm’s vertical position and stops at ±90°. Both FK and IK enforce that cap. Other joints retain ±180° preview bounds. These are not hardware limits. The gripper and the six camera mounts/lenses are placeholders. The preview cameras render the same scene as the twin; they are not calibrated camera or LiDAR simulations. No 0415 arm model is wired in.
 
 ```sh
 npm test      # Gamepad mapping, stops, swerve vectors, and 0596 Cartesian nudges
-npm run build # Static station and the seven existing STL assets
+npm run build # Static station and the seven arm STLs and fifteen base OBJs
 ```
 
-Next integration: replace the in-browser kinematic state with a simulation adapter for measured rover feedback. Match topics, frames, and camera stream definitions against a recording before connecting any external command path. Keep this preview isolated from physical hardware.
+## DRV-0706 geometry
+
+The browser and Python model both read [the base geometry](../drives/rover_base_description/rover_base.json).
+The chassis, suspension and mast keep their exported poses. Each steering joint rotates around local Z. Each tire and plate rolls around its hub's local Y axis at the commanded wheel speed divided by its CAD radius.
+The visible gap between each upright and steering assembly comes from the export. The 0596 mounting plate seats at chassis Z = 0.603808 m. Its yaw axis lies at (-0.191416, -0.058250) m in the round end of the 83.82 mm slot. The 45 mm local offset from the arm base origin to that axis is included. The 75 mm flange hole pair lines up with the two deck holes on the closed side of the slot. The chosen home direction points outboard along chassis -X (yaw 180.214 degrees), away from the mast. The square flange permits other clockings; the source files provide no assembly mate.
+Cartesian jogs and the XYZ readout are expressed in arm-base coordinates. The rendered links, gripper and wrist camera inherit the same mount as the ROS base_link frame. The twin supports level side and overhead orbit views.
+The front, rear and side cameras use approximate virtual poses around the deck perimeter, the mast camera sits just ahead of the exported mast head at (0.260, -0.145, 1.800) m, and the wrist camera follows the 0596 flange. Camera numbering and topics follow the table below.
 
 ## Run with ROS 2 Jazzy
 
-Use Ubuntu 24.04 or WSL with ROS 2 Jazzy. The motion model still uses a proxy chassis and an unloaded 0596; this mode moves control authority into ROS, not into a physics engine. Build the UI, then run the isolated node:
+Use Ubuntu 24.04 or WSL with ROS 2 Jazzy. The motion model uses the CAD steer-pivot grid and an unloaded 0596; this mode moves control authority into ROS, not into a physics engine. Build the UI, then run the isolated node:
 
 ```sh
 npm ci

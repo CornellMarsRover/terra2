@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createController, idle, limits, stick, swerve, wheelPositions} from './controls.js';
+import {advanceRoll, moduleNames, roverGeometry, createController, idle, limits, stick, swerve, wheelPositions} from './controls.js';
 const pad=(axes=[0,0,0,0],pressed=[],mapping='standard')=>({index:0,axes,mapping,buttons:Array.from({length:17},(_,i)=>({pressed:pressed.includes(i)}))});
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);
 test('diagonal sticks cap the combined magnitude and neutral drift is ignored',()=>{
@@ -41,4 +41,16 @@ test('wheel vectors match translation plus yaw, with uniform saturation',()=>{
   });
   assert.ok(swerve({x:-1,y:0,w:0}).modules.every(x=>x.speed<0&&Math.abs(x.angle)<1e-8));
   assert.deepEqual(swerve(idle(),[.1,.2,.3,.4]).modules.map(x=>x.angle),[.1,.2,.3,.4]);
+});
+
+test('wheel roll follows signed distance at each CAD radius and holds when stopped', () => {
+  const initial = swerve(idle()).modules;
+  const reverse = swerve({...idle(), x:-1}).modules;
+  const rolling = advanceRoll(reverse, initial, 0.04);
+  const stopped = advanceRoll(initial, rolling, 0.04);
+  rolling.forEach((wheel, i) => {
+    near(wheel.angle, 0);
+    near(wheel.roll, -0.04 / roverGeometry.corners[moduleNames[i]].radius);
+    near(stopped[i].roll, wheel.roll);
+  });
 });

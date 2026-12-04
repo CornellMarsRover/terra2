@@ -1,51 +1,38 @@
-name: Static Analysis
+name: Static analysis
 on:
-  pull_request:
   workflow_dispatch:
+    inputs:
+      files:
+        description: Space-separated C++ paths. Leave blank to check the latest commit.
+        type: string
+        required: false
+
 jobs:
   lint:
-    runs-on: ubuntu-latest
-    container: 
-      image: cornellmarsrover/dev:latest
-      options: --user root
+    runs-on: ubuntu-24.04
+    container: ros:jazzy-ros-base
+    defaults:
+      run:
+        shell: bash
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v3
+      - name: Install Git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 2
-
-      - name: Config git
+      - name: Install dependencies
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git config user.name "GitHub Actions Bot"
-          git config user.email "<>"
-
-      - name: Get changed files
-        id: changed-files
-        uses: tj-actions/changed-files@v31
-
-      - name: Get self packages
-        id: get-self-packages
-        uses: autowarefoundation/autoware-github-actions/get-self-packages@v1
-
-      - name: Build
-        if: ${{ steps.get-self-packages.outputs.self-packages != '' }}
-        uses: autowarefoundation/autoware-github-actions/colcon-build@v1
-        with:
-          rosdistro: humble
-          target-packages: ${{ steps.get-self-packages.outputs.self-packages }}
-
-      - name: Get clang tools
-        id: tools
+          apt-get install -y --no-install-recommends python3-colcon-common-extensions python3-rosdep clang-format clang-tidy
+          test -e /etc/ros/rosdep/sources.list.d/20-default.list || rosdep init
+          rosdep update --rosdistro jazzy
+          bash scripts/resolve_deps.sh
+      - name: Build compilation database
+        run: bash scripts/build.sh --cmake-args -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+      - name: Run clang checks
+        env:
+          CMR_LINT_FILES: ${{ inputs.files }}
         run: |
-          sudo apt update && sudo apt install clang-format clang-tidy -y
-
-      - name: Clean compile commands
-        id: clean_db
-        run: |
-          bash scripts/clean_build_db_wd.sh
-
-      - name: Static analysis
-        id: analyze
-        run: |
-          bash scripts/check_wd.sh "${{ steps.changed-files.outputs.all_changed_files }}"
+          read -r -a files <<< "$CMR_LINT_FILES"
+          bash scripts/check_wd.sh "${files[@]}"

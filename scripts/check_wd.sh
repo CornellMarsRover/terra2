@@ -1,29 +1,25 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -e
 
-# Manually perform static analysis
-# assumes we are in terra2 directory
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+source /opt/ros/jazzy/setup.bash
+source install/local_setup.bash
 
-format_files=$(find ./src -type f \( -name "*.cpp" -or -name "*.hpp" -or -name "*.inl" \) -and -not -path "*/external/*")
-clang-format --dry-run --Werror $format_files
-if [ $? -ne 0 ]; then
-    echo "clang-format contains errors"
-    exit 1
-fi
-echo "Formatting done"
-if [[ "$@" = "" ]]; then
-    changed_files=$(git diff --name-only HEAD~1 | grep -e ".*cpp" -e ".*inl" | grep -v -e ".*/external/.*")
+if (( $# == 0 )); then
+    mapfile -t files < <(git diff --name-only --diff-filter=ACMR HEAD~1 -- src)
 else
-    changed_files=$(echo "$@" | tr ' ' '\n' | grep -e ".hpp$" -e ".cpp$" -e ".inl$" | grep -v -e ".*/external/.*")
+    files=("$@")
 fi
-if [[ "$changed_files" = "" ]]; then
-    echo "No files to check"
-    exit 0
-else
-    echo "Checking files: $changed_files"
-fi
-time clang-tidy -p build/compile_commands.json --config-file=.clang-tidy \
-  --header-filter="^cmr_.*pp$" $changed_files
-if [ $? -ne 0 ]; then
-    echo "clang-tidy contains errors"
-    exit 1
-fi
+
+for file in "${files[@]}"; do
+    case "$file" in
+        src/*/external/*) continue ;;
+        src/*/*.cpp|src/*/*.hpp|src/*/*.inl) ;;
+        *) continue ;;
+    esac
+    [[ -f "$file" ]] || continue
+    package=${file#src/}
+    package=${package%%/*}
+    clang-format --dry-run --Werror "$file"
+    clang-tidy -p "build/$package" --config-file=.clang-tidy "$file"
+done

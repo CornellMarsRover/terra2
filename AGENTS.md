@@ -1,7 +1,8 @@
 # Working on Terra
 
-Terra is the ROS 2 workspace for the Cornell Mars Rover. The build target is ROS 2 Jazzy on Ubuntu 24.04. Gazebo Harmonic is the target for rover simulation.
+Terra contains the Cornell Mars Rover simulation workspace and the rover’s ROS 2 packages. The ROS build target is Jazzy on Ubuntu 24.04.
 
+- Start at [Full Rover MuJoCo sim](<Full Rover MuJoCo sim/README.md>) for rover model, mesh, or sensor work.
 - Start at [README.md](README.md) for build commands and the package map.
 - Read the [overview skill](.agents/skills/overview/SKILL.md) for READMEs, diagrams, and developer handoffs.
 - Read the [ROS workspace skill](.agents/skills/ros-workspace/SKILL.md) for changes and reviews that touch ROS packages, launch files, or rover interfaces.

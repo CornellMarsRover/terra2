@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<robot name="arm_0596_kinematic_draft">
+  <!-- Kinematic draft. The current Inventor Free pose is q=0. Continuous joints omit unverified limits. The final frame is at the CAD wrist-axis reference center with inherited orientation. Hardware signs, physical flange datum, geometry, inertia, and actuation require validation. -->
+  <link name="base_link">
+    <visual>
+      <geometry>
+        <mesh filename="package://arm_0596_description/meshes/base_link.stl" />
+      </geometry>
+    </visual>
+  </link>
+  <link name="base_yaw_link">
+    <visual>
+      <geometry>
+        <mesh filename="package://arm_0596_description/meshes/base_yaw_link.stl" />
+      </geometry>
+    </visual>
+  </link>
+  <link name="lower_arm_link">
+    <visual>
+      <geometry>
+        <mesh filename="package://arm_0596_description/meshes/lower_arm_link.stl" />
+      </geometry>
+    </visual>
+  </link>
+  <link name="elbow_link">
+    <visual>
+      <geometry>
+        <mesh filename="package://arm_0596_description/meshes/elbow_link.stl" />
+      </geometry>
+    </visual>
+  </link>
+  <link name="upper_arm_link">
+    <visual>
+      <geometry>
+        <mesh filename="package://arm_0596_description/meshes/upper_arm_link.stl" />
+      </geometry>
+    </visual>
+  </link>
+  <link name="wrist_link">
+    <visual>
+      <geometry>
+        <mesh filename="package://arm_0596_description/meshes/wrist_link.stl" />
+      </geometry>
+    </visual>
+  </link>
+  <link name="wrist_flange">
+    <visual>
+      <geometry>
+        <mesh filename="package://arm_0596_description/meshes/wrist_flange.stl" />
+      </geometry>
+    </visual>
+  </link>
+  <joint name="joint_1" type="continuous">
+    <parent link="base_link" />
+    <child link="base_yaw_link" />
+    <origin rpy="0 0 0" xyz="0.045 -0 0.04335" />
+    <axis xyz="-0 -0 1" />
+  </joint>
+  <joint name="joint_2" type="continuous">
+    <parent link="base_yaw_link" />
+    <child link="lower_arm_link" />
+    <origin rpy="0 0 0" xyz="-0.003226091 -0.040622098 0.075" />
+    <axis xyz="0.07916787 0.996861298 0" />
+  </joint>
+  <joint name="joint_3" type="continuous">
+    <parent link="lower_arm_link" />
+    <child link="elbow_link" />
+    <origin rpy="0 0 0" xyz="-0.079984646 0.016157929 0.340495123" />
+    <axis xyz="0.07916787 0.996861298 0" />
+  </joint>
+  <joint name="joint_4" type="continuous">
+    <parent link="elbow_link" />
+    <child link="upper_arm_link" />
+    <origin rpy="0 0 0" xyz="0.054463999 0.026722074 0.103825604" />
+    <axis xyz="0.973021999 -0.077274621 0.217386344" />
+  </joint>
+  <joint name="joint_5" type="continuous">
+    <parent link="upper_arm_link" />
+    <child link="wrist_link" />
+    <origin rpy="0 0 0" xyz="0.263172985 -0.0091099 0.090727558" />
+    <axis xyz="-0.17515217 0.365866662 0.914036817" />
+  </joint>
+  <joint name="joint_6" type="continuous">
+    <parent link="wrist_link" />
+    <child link="wrist_flange" />
+    <origin rpy="0 0 0" xyz="0.12735517 -0.020767632 -0.00393341" />
+    <axis xyz="0.974434109 -0.068266281 0.214051121" />
+  </joint>
+</robot>

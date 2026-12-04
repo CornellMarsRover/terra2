@@ -1,6 +1,10 @@
 # Terra
 
-Terra runs the Cornell Mars Rover. This branch uses ROS 2 Jazzy on Ubuntu 24.04. It is the base for a full-rover simulation in Gazebo Harmonic.
+Terra runs the Cornell Mars Rover. Start in [Full Rover MuJoCo sim](<Full Rover MuJoCo sim/README.md>) for work on the 0596 arm, 0415 arm, drives, and optics.
+
+## ROS and Gazebo reference
+
+The existing ROS workspace uses Jazzy on Ubuntu 24.04. It includes the Gazebo Harmonic smoke test and the MoveIt mock arm.
 
 ![Gazebo, the ROS bridge, and the Terra autonomy nodes](docs/media/simulation-flow.svg)
 

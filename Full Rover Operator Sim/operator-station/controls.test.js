@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createController, idle, limits, stick, swerve, wheelPositions} from './controls.js';
+const pad=(axes=[0,0,0,0],pressed=[],mapping='standard')=>({index:0,axes,mapping,buttons:Array.from({length:17},(_,i)=>({pressed:pressed.includes(i)}))});
+const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);
+test('diagonal sticks cap the combined magnitude and neutral drift is ignored',()=>{
+  assert.deepEqual(stick(.05,.06),[0,0]);near(Math.hypot(...stick(1,1)),1);
+});
+test('DualShock drive signs and independent yaw',()=>{
+  const c=createController();c.update(pad());c.update(pad());
+  const {out}=c.update(pad([-.5,-.5,1,1]));
+  assert.ok(out.x>0&&out.y>0);assert.equal(out.w,-limits.yaw);assert.equal(out.grip,0);
+});
+test('L1 toggles once, locks until neutral, then applies all arm channels',()=>{
+  const c=createController();c.update(pad());c.update(pad());
+  let r=c.update(pad([0,-1,0,0],[4]));assert.equal(r.mode,'arm');assert.deepEqual(r.out,idle());
+  assert.equal(c.update(pad([0,0,0,0],[4])).mode,'arm');
+  assert.deepEqual(c.update(pad([0,-1,0,0])).out,idle());
+  c.update(pad());
+  r=c.update(pad([-1,-1,1,-1],[12,15]));
+  assert.ok(r.out.dx>0&&r.out.dy>0&&r.out.dz>0&&r.out.roll>0&&r.out.forearm>0&&r.out.grip>0);
+  assert.equal(r.out.w,0);
+  r=c.update(pad([1,1,-1,1],[13,14]));
+  assert.ok(r.out.dx<0&&r.out.dy<0&&r.out.dz<0&&r.out.roll<0&&r.out.forearm<0&&r.out.grip<0);
+});
+test('blur, disconnect, and unsupported mappings suppress output',()=>{
+  const c=createController();c.update(pad());c.update(pad());
+  assert.ok(c.update(pad([0,-1,0,0])).out.x>0);
+  assert.deepEqual(c.update(pad([0,-1,0,0]),false).out,idle());
+  assert.deepEqual(c.update(null).out,idle());
+  assert.deepEqual(c.update(pad([0,-1,0,0],[],'' )).out,idle());
+  assert.deepEqual(c.update(pad([0,-1,0,0])).out,idle());
+});
+test('wheel vectors match translation plus yaw, with uniform saturation',()=>{
+  const input={x:1,y:.6,w:1.2};const {modules,scale}=swerve(input);
+  assert.ok(scale<1);
+  modules.forEach(({angle,speed},i)=>{
+    const [px,py]=wheelPositions[i];
+    near(Math.cos(angle)*speed,(input.x-input.w*py)*scale);
+    near(Math.sin(angle)*speed,(input.y+input.w*px)*scale);
+  });
+  assert.ok(swerve({x:-1,y:0,w:0}).modules.every(x=>x.speed<0&&Math.abs(x.angle)<1e-8));
+  assert.deepEqual(swerve(idle(),[.1,.2,.3,.4]).modules.map(x=>x.angle),[.1,.2,.3,.4]);
+});

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Terra Operator Station</title><link rel="stylesheet" href="./style.css"></head>
+<body>
+<header><div class="identity"><span class="mark" aria-hidden="true">T</span><div><b>TERRA</b><small>Operator station</small></div></div>
+<div class="status"><span class="badge" id="sim-label">SIM ONLY</span><span id="gamepad">No gamepad</span><button type="button" id="hold">Pause sim</button></div></header>
+<nav aria-label="Station views"><button type="button" data-view="drive" aria-pressed="true">01 <span>Drive</span></button><button type="button" data-view="arm" aria-pressed="false">02 <span>Arm</span></button><button type="button" data-view="cameras" aria-pressed="false">03 <span>Cameras</span></button></nav>
+<main>
+<section class="workspace">
+  <div class="intro"><div><p class="eyebrow">CORNELL MARS ROVER</p><h1 id="heading">Drive station</h1></div><span id="mode" class="badge">DRIVE INPUT</span></div>
+  <div id="twin" class="frame"><div class="bar"><b>Rover overview</b><span>0596 ARM · PROXY CHASSIS</span></div><canvas id="twin-canvas" aria-label="Interactive 3D rover twin"></canvas><div class="foot"><span id="scene-status" role="status">Loading 0596 meshes…</span><span>Drag to orbit · scroll to zoom</span></div></div>
+  <section id="feed-panel"><h2>Camera feeds</h2><div id="feeds"></div></section>
+</section>
+<aside>
+  <section id="drive-card"><h2>Swerve drive</h2><dl id="drive-data"><div><dt>Forward</dt><dd id="vx">0.00 m/s</dd></div><div><dt>Left</dt><dd id="vy">0.00 m/s</dd></div><div><dt>Yaw</dt><dd id="yaw">0.0°/s</dd></div></dl><div id="wheels"></div><p class="note">Body-relative translation. Chassis dimensions are placeholders.</p></section>
+  <section id="arm-card" hidden><h2>Arm controls</h2><p class="note">Use the gamepad in Arm mode or choose a control below.</p><div class="split"><button type="button" data-arm="ik" aria-pressed="true">IK · Cartesian</button><button type="button" data-arm="fk" aria-pressed="false">FK · Joints</button></div>
+  <div id="ik"><p class="eyebrow">TOOL POSITION · 5 MM PER NUDGE</p><div id="nudges"></div><p class="eyebrow">TOOL TRIM</p><div id="trims"></div></div>
+  <div id="fk" hidden></div><div class="readout" id="tcp"></div></section>
+  <section id="camera-card" hidden><h2>Feed monitor</h2><p class="note">These six views are rendered from the scene. Mounts and optics are placeholders; no real camera is connected.</p></section>
+  <section class="guide"><h2>DualShock 4</h2><p><kbd>L1</kbd> Toggles Drive / Arm. Center the sticks after switching.</p><p><kbd>LEFT</kbd> Translate rover or move tool in X/Y.</p><p><kbd>RIGHT</kbd> Steer in Drive. Wrist roll and gripper in Arm.</p><p><kbd>D-PAD</kbd> Height and forearm roll in Arm.</p><details><summary>Try without a controller</summary><p>In Drive, use WASD to translate and Q/E to rotate. Focus the page first. Use the Arm tab buttons for arm movement.</p></details></section>
+</aside>
+</main><script type="module" src="./main.js"></script></body></html>

@@ -216,7 +216,10 @@ class StateMachineNode(Node):
             tx, ty = self.coarse_waypoints[0]
             dx1, dy1 = tx - self.north, ty - self.west
             waypoint_dist = math.sqrt((dx1**2) + (dy1**2))
-        self.get_logger().info(f"coordinate distance: {d}   waypoint distance: {waypoint_dist}   threshold: {self.threshold}")
+        self.get_logger().debug(
+            f'Coordinate distance: {d}, waypoint distance: {waypoint_dist}, '
+            f'threshold: {self.threshold}'
+        )
         
         #if d > (self.search_radius * 2) or d > 10.0:
         

@@ -3,6 +3,7 @@
 import os
 import yaml
 import rclpy
+from ament_index_python.packages import get_package_share_directory
 from rclpy.node import Node
 
 from foxglove_msgs.msg import CompressedVideo
@@ -12,15 +13,13 @@ import gi
 gi.require_version("Gst", "1.0")
 from gi.repository import Gst, GLib
 
-import threading
-
 class X264MultiCameraPublisher(Node):
     def __init__(self, camera_ids, calib_dir):
         super().__init__("x264_multi_camera_publisher")
         self.get_logger().info("Initializing Multi-Camera Publisher with manual calibration…")
 
         self.camera_ids = camera_ids
-        self.calib_dir  = calib_dir
+        self.calib_dir = self.declare_parameter('calib_dir', calib_dir).value
 
         # publishers
         self.cam_publishers  = {}
@@ -44,7 +43,7 @@ class X264MultiCameraPublisher(Node):
                 CameraInfo,     f"camera_{cam_id}/camera_info", 10)
 
             # load YAML
-            yaml_path = os.path.join(calib_dir, f"camera{cam_id}_calib.yaml")
+            yaml_path = os.path.join(self.calib_dir, f"camera{cam_id}_calib.yaml")
             if not os.path.isfile(yaml_path):
                 self.get_logger().error(f"Calibration file not found: {yaml_path}")
                 continue
@@ -53,12 +52,12 @@ class X264MultiCameraPublisher(Node):
                 calib = yaml.safe_load(f)
 
             # verify required keys
-            for key in ('image_width','image_height',
-                        'camera_matrix','distortion_coefficients',
-                        'rectification_matrix','projection_matrix'):
-                if key not in calib:
-                    self.get_logger().error(f"{key} missing in {yaml_path}")
-                    break
+            required = ('image_width', 'image_height', 'camera_matrix',
+                        'distortion_coefficients', 'rectification_matrix', 'projection_matrix')
+            missing = [key for key in required if not calib or key not in calib]
+            if missing:
+                self.get_logger().error(f"Missing calibration fields in {yaml_path}: {', '.join(missing)}")
+                continue
 
             # default no crop
             crop = calib.get('crop', {})
@@ -73,9 +72,17 @@ class X264MultiCameraPublisher(Node):
 
         # initialize GStreamer
         Gst.init(None)
-        self.camera_pipelines  = {}
-        self.camera_mainloops  = {}
-        self.camera_threads    = {}
+        self.camera_pipelines = {}
+        use_jetson = self.declare_parameter('use_jetson_encoder', False).value
+        self.encoder = 'videoconvert ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=2000'
+        if use_jetson:
+            if all(Gst.ElementFactory.find(name) for name in ('nvvidconv', 'nvv4l2h264enc')):
+                self.encoder = (
+                    'nvvidconv ! video/x-raw(memory:NVMM),format=NV12 ! '
+                    'nvv4l2h264enc bitrate=2000000 insert-sps-pps=true'
+                )
+            else:
+                self.get_logger().warning('Jetson encoder unavailable. Using x264.')
 
         for cam_id in camera_ids:
             if cam_id in self.calib_data:
@@ -93,40 +100,36 @@ class X264MultiCameraPublisher(Node):
             val = c[side]
             if val:
                 crop_args.append(f"{side}={val}")
-        videocrop_str = "videocrop " + " ".join(crop_args) if crop_args else ""
+        crop_stage = f"videocrop {' '.join(crop_args)} ! " if crop_args else ''
 
         pipeline_str = (
             f"v4l2src device=/dev/video{cam_id} ! "
             "image/jpeg, width=640, height=480 ! "
-            "jpegdec ! videoconvert ! "
-            f"{videocrop_str} ! "
-            "videoconvert ! "
-            "x264enc tune=zerolatency speed-preset=ultrafast bitrate=2000 ! "
+            f"jpegdec ! {crop_stage}{self.encoder} ! "
             "h264parse config-interval=1 ! "
             "capsfilter caps=\"video/x-h264,stream-format=(string)byte-stream\" ! "
             f"appsink name={appsink_name} emit-signals=true sync=false max-buffers=1 drop=true"
         )
 
         self.get_logger().info(f"[cam{cam_id}] {pipeline_str}")
-        pipe = Gst.parse_launch(pipeline_str)
-        if not pipe:
-            self.get_logger().error(f"[cam{cam_id}] parse_launch failed")
+        try:
+            pipe = Gst.parse_launch(pipeline_str)
+        except GLib.Error as exc:
+            self.get_logger().error(f'[cam{cam_id}] Invalid camera pipeline: {exc}')
             return
 
         appsink = pipe.get_by_name(appsink_name)
         appsink.connect("new-sample", self._on_new_sample, cam_id)
-        pipe.set_state(Gst.State.PLAYING)
-
-        loop = GLib.MainLoop()
+        if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+            pipe.set_state(Gst.State.NULL)
+            self.get_logger().error(f'[cam{cam_id}] Could not start camera pipeline')
+            return
         self.camera_pipelines[cam_id] = pipe
-        self.camera_mainloops[cam_id] = loop
-
-        t = threading.Thread(target=loop.run, daemon=True)
-        self.camera_threads[cam_id] = t
-        t.start()
 
     def _on_new_sample(self, appsink, cam_id):
         sample = appsink.emit("pull-sample")
+        if sample is None:
+            return Gst.FlowReturn.EOS
         buf    = sample.get_buffer()
         ok, mi = buf.map(Gst.MapFlags.READ)
         if not ok:
@@ -139,9 +142,11 @@ class X264MultiCameraPublisher(Node):
         vid.timestamp.nanosec = now.nanosec
         vid.format            = "h264"
         vid.frame_id          = f"camera_{cam_id}"
-        vid.data              = mi.data
+        try:
+            vid.data = mi.data
+        finally:
+            buf.unmap(mi)
         self.cam_publishers[cam_id].publish(vid)
-        buf.unmap(mi)
 
         # publish adjusted CameraInfo
         calib = self.calib_data[cam_id]
@@ -182,17 +187,12 @@ class X264MultiCameraPublisher(Node):
         self.get_logger().info("Stopping pipelines…")
         for p in self.camera_pipelines.values():
             p.set_state(Gst.State.NULL)
-        for l in self.camera_mainloops.values():
-            l.quit()
-        for t in self.camera_threads.values():
-            if t.is_alive():
-                t.join()
         self.get_logger().info("Stopped.")
 
 def main(args=None):
     rclpy.init(args=args)
     camera_ids = [0,2,4,6,8,10]
-    calib_dir  = "/home/cmr/cmr/terra2/calib_dir"
+    calib_dir = os.path.join(get_package_share_directory('usb_camera_publisher'), 'calib_dir')
     node = X264MultiCameraPublisher(camera_ids, calib_dir)
     try:
         rclpy.spin(node)

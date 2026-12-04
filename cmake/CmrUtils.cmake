@@ -1,4 +1,5 @@
 find_package(ament_cmake REQUIRED)
+option(CMR_ENABLE_COVERAGE "Instrument Terra C++ targets for coverage" OFF)
 
 # Creates a new test. This function is a NOP if `BUILD_TESTING` is not enabled
 #
@@ -29,9 +30,7 @@ function(cmr_add_test name)
              $<INSTALL_INTERFACE:include>)
     target_compile_options(
       ${PROJECT_NAME}_${name}
-      PUBLIC --coverage ${CMR_COMPILE_FLAGS} -Wno-deprecated-copy
-             -Wno-gnu-zero-variadic-macro-arguments)
-    target_link_options(${PROJECT_NAME}_${name} PUBLIC --coverage)
+      PRIVATE ${CMR_COMPILE_FLAGS} -Wno-deprecated-copy)
   endif()
 endfunction()
 
@@ -74,11 +73,6 @@ function(cmr_add_lib name)
   # Require C99 and C++17
   target_compile_features(${name} PUBLIC c_std_99 cxx_std_17)
   target_compile_options(${name} PUBLIC ${CMR_COMPILE_FLAGS})
-
-  if(BUILD_TESTING)
-    target_compile_options(${name} PUBLIC --coverage)
-    target_link_options(${name} PUBLIC --coverage)
-  endif()
 
   set(CMR_LIBS
       "${CMR_LIBS}" "${name}"
@@ -126,10 +120,6 @@ function(cmr_add_node name)
 
   install(TARGETS ${name} DESTINATION lib/${PROJECT_NAME})
 
-  if(BUILD_TESTING)
-    target_compile_options(${name} PUBLIC --coverage)
-    target_link_options(${name} PUBLIC --coverage)
-  endif()
 endfunction()
 
 # Exports the include directory and all libraries added with cmr_add_lib This
@@ -177,9 +167,12 @@ macro(CMR_STD_FIND_PKGS)
   cmr_find_pkgs(rclcpp std_msgs cmr_msgs cmr_utils ${ARGN})
 endmacro()
 
-if(BUILD_TESTING)
+if(CMR_ENABLE_COVERAGE)
   add_compile_options(--coverage)
   add_link_options(--coverage)
+endif()
+
+if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_cmake_gmock REQUIRED)
   add_compile_definitions(BUILD_TESTS)

@@ -1,3 +1,5 @@
+from glob import glob
+
 from setuptools import setup, find_packages
 
 package_name = "cmr_imu"
@@ -9,6 +11,7 @@ setup(
     package_data={'': ['*.py', '*.yaml', '*.json', '*.launch.py']},  # Include necessary data files
     include_package_data=True,
     data_files=[
+        (f'share/{package_name}/config', glob('config/*.toml')),
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
         ('share/' + package_name + '/launch', ['launch/imu.launch.py']),

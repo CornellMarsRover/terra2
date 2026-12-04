@@ -10,6 +10,7 @@ if (( EUID != 0 )); then
 fi
 
 # Noble packages with no rosdep mapping.
-"${apt[@]}" install -y --no-install-recommends gir1.2-gstreamer-1.0 python3-serial-asyncio
+"${apt[@]}" install -y --no-install-recommends \
+    gir1.2-gstreamer-1.0 libpstreams-dev python3-serial-asyncio
 rosdep install --from-paths src --ignore-src --rosdistro jazzy -y \
-    --skip-keys 'gir1.2-gstreamer-1.0 python3-serial-asyncio'
+    --skip-keys 'gir1.2-gstreamer-1.0 libpstreams-dev python3-serial-asyncio'

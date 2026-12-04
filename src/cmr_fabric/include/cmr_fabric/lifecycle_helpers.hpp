@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 
 namespace cmr::fabric
@@ -19,7 +20,7 @@ namespace cmr::fabric
  * [Read more about ROS 2's lifecycle
  * states](https://design.ros2.org/articles/node_lifecycle.html)
  */
-enum class LifecycleState : uint8_t {
+enum class LifecycleState : std::uint8_t {
     /** An error ocurred while trying to read a node's state **/
     Unknown,
     /** Node has been created, but its persisted configuration has not been loaded.

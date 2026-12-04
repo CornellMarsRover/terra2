@@ -33,7 +33,7 @@ class LifecycleManager : public rclcpp::Node
                 resp->success = cmr::fabric::activate_node(req->node_name);
                 return resp;
             },
-            rmw_qos_profile_services_default, m_callback_group);
+            rclcpp::ServicesQoS(), m_callback_group);
 
         m_deactivate_srv = create_service<cmr_msgs::srv::DeactivateNode>(
             get_effective_namespace() + "/" + get_name() + "/deactivate",
@@ -42,7 +42,7 @@ class LifecycleManager : public rclcpp::Node
                 resp->success = cmr::fabric::deactivate_node(req->node_name);
                 return resp;
             },
-            rmw_qos_profile_services_default, m_callback_group);
+            rclcpp::ServicesQoS(), m_callback_group);
 
         m_cleanup_srv = create_service<cmr_msgs::srv::DeactivateNode>(
             get_effective_namespace() + "/" + get_name() + "/cleanup",
@@ -51,7 +51,7 @@ class LifecycleManager : public rclcpp::Node
                 resp->success = cmr::fabric::cleanup_node(req->node_name);
                 return resp;
             },
-            rmw_qos_profile_services_default, m_callback_group);
+            rclcpp::ServicesQoS(), m_callback_group);
     }
 };
 

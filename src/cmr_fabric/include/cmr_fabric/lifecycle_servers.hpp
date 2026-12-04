@@ -170,9 +170,11 @@ class ServiceServerPolicy
     static auto make_server(rclcpp_lifecycle::LifecycleNode& node_base,
                             CallbackT callback, const config_t config)
     {
-        return node_base.create_service<ServiceT>(config.service_name,
-                                                  std::forward<CallbackT>(callback),
-                                                  config.qos_profile, config.group);
+        const auto& profile = config.qos_profile;
+        const auto qos = rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(profile),
+                                     profile);
+        return node_base.create_service<ServiceT>(
+            config.service_name, std::forward<CallbackT>(callback), qos, config.group);
     }
 };
 

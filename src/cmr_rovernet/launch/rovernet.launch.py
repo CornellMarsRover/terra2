@@ -1,11 +1,8 @@
-from typing import List
-from os import listdir, path
-from toml import load
+from cmr_fabric_launch import fabric_composition
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node
 
 composition_ns = "rover"
 
@@ -45,51 +42,6 @@ def generate_launch_description():
                 default_value="true",
                 description="Launch controller UDP bridge",
             ),
-            Node(
-                package="cmr_fabric",
-                executable="fault_handler",
-                namespace=composition_ns,
-            ),
-            Node(
-                package="cmr_fabric",
-                executable="lifecycle_manager",
-                namespace=composition_ns,
-            ),
-            *fabric_composition(
-                "/home/cmr/cmr/terra2/src/cmr_rovernet/config",
-                launch_switches,
-            ),
+            *fabric_composition('cmr_rovernet', composition_ns, conditions=launch_switches),
         ]
-    )
-
-
-def fabric_composition(conf_dir: str, launch_switches) -> List[Node]:
-    return [
-        fabric_node(path.join(conf_dir, x), launch_switches)
-        for x in listdir(conf_dir)
-        if x.endswith(".toml") and path.isfile(path.join(conf_dir, x))
-    ]
-
-
-def fabric_node(conf_path: str, launch_switches) -> Node:
-    result = load(conf_path)
-    pkg = result["package"]
-    executable = result["executable"]
-    name = result["name"]
-    kwargs = {}
-    if name in launch_switches:
-        kwargs["condition"] = launch_switches[name]
-
-    return Node(
-        package=pkg,
-        executable=executable,
-        name=name,
-        exec_name=name,
-        parameters=[
-            {
-                "config_path": conf_path,
-                "composition_ns": composition_ns,
-            }
-        ],
-        **kwargs,
     )

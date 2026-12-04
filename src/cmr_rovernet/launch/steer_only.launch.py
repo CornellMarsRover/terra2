@@ -1,9 +1,12 @@
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch_ros.actions import Node
 
 
 def generate_launch_description():
-    controller_config = "/home/cmr/cmr/terra2/src/cmr_rovernet/config/connect.toml"
+    controller_config = str(Path(get_package_share_directory('cmr_rovernet')) / 'config/connect.toml')
 
     return LaunchDescription(
         [

@@ -1,5 +1,6 @@
 #include "cmr_cv/camera_node.hpp"
 
+#include <ament_index_cpp/get_package_share_directory.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include "cmr_utils/cmr_debug.hpp"
@@ -38,7 +39,7 @@ bool CameraNode::configure_settings(const std::unique_ptr<toml::Table> settings)
     }
 
     const auto [height_ok, height] = settings->getInt("image_height");
-    if (!width_ok) {
+    if (!height_ok) {
         CMR_LOG(
             WARN,
             "No value configured for 'image_height'; using default value of 240.");
@@ -91,8 +92,9 @@ bool CameraNode::configure(const std::shared_ptr<toml::Table>& table)
     initialize_publishers();
 
     m_cam_info_manager = std::make_shared<cmr_cv::CameraInfoManager>(this);
-    m_cam_info_manager->load_camera_info(
-        "file:///cmr/terra/src/cmr_cv/config/cameras_info.yaml");
+    const auto calibration_file = ament_index_cpp::get_package_share_directory("cmr_cv") +
+                                  "/config/cameras_info.yaml";
+    m_cam_info_manager->load_camera_info("file://" + calibration_file);
 
     return true;
 }

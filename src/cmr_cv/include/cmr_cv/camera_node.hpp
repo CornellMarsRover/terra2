@@ -1,7 +1,7 @@
 #pragma once
-#include <image_transport/camera_publisher.hpp>
 #include <opencv2/core/mat.hpp>
 #include <opencv2/videoio.hpp>
+#include <sensor_msgs/msg/image.hpp>
 
 #include "cmr_cv/external/camera_info_manager.hpp"
 #include "cmr_fabric/fabric_node.hpp"

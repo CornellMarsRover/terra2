@@ -4,39 +4,26 @@ set(CMAKE_MODULE_PATH "${CMAKE_MODULE_PATH}"
   "${PROJECT_SOURCE_DIR}/../../cmake")
 include(CmrUtils)
 
-# Hack for now
-remove(CMR_COMPILE_FLAGS -Werror)
-
 # find dependencies
 cmr_std_find_pkgs(
-  cmr_fabric
-  rclcpp_lifecycle
-  image_transport
-  camera_info_manager
-  sensor_msgs
+  ament_index_cpp
+  behaviortree_cpp
   camera_calibration_parsers
-  OpenCV
+  cmr_fabric
   geometry_msgs
-  nav2_behavior_tree
-  nav_msgs
-  nav2_msgs
-  behaviortree_cpp_v3
-  nav2_util
-  nav2_core
-  pluginlib
-  rclcpp_action
-  nav2_common
-  nav2_waypoint_follower
-  nav2_lifecycle_manager
+  rcpputils
+  rclcpp_lifecycle
+  sensor_msgs
   tf2_geometry_msgs
   tf2
   tf2_ros)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc videoio)
 
 # Add additional dependencies as arguments here. Make sure you update
 # package.xml if you're depending on other packages.
 
 # Pass "LAUNCH" as an argument if you need a launch directory
-cmr_install()
+cmr_install(config)
 
 # Add tests with: cmr_add_test(<test_name> SOURCES <test sources> DEPENDS <test
 # dependencies>)
@@ -47,6 +34,8 @@ cmr_add_node(
   src/camera_node_main.cpp
   src/external/camera_info_manager.cpp
   DEPENDS
+  ament_index_cpp
+  rcpputils
   rclcpp
   std_msgs
   cmr_msgs
@@ -54,8 +43,6 @@ cmr_add_node(
   cmr_fabric
   rclcpp_lifecycle
   sensor_msgs
-  camera_info_manager
-  image_transport
   camera_calibration_parsers
   OpenCV)
 
@@ -66,24 +53,12 @@ cmr_add_lib(
   SOURCES
   src/aruco_bt_action.cpp
   DEPENDS
-  rclcpp
-  rclcpp_action
-  rclcpp_lifecycle
-  sensor_msgs
-  std_srvs
-  std_msgs
-  cmr_msgs
+  behaviortree_cpp
   geometry_msgs
-  nav2_behavior_tree
-  nav_msgs
-  nav2_msgs
-  behaviortree_cpp_v3
-  nav2_util
+  rclcpp
   tf2
   tf2_ros
-  tf2_geometry_msgs
-  nav2_core
-  pluginlib)
+  tf2_geometry_msgs)
 target_compile_definitions(aruco_bt_action PRIVATE BT_PLUGIN_EXPORT)
 
 cmr_add_node(pan_tilt_node 

@@ -1,13 +1,9 @@
 #include "cmr_cv/aruco_bt_action.hpp"
 
-#include <geometry_msgs/msg/detail/pose_stamped__struct.hpp>
+#include <cmath>
 #include <rclcpp/rclcpp.hpp>
 
-#include "behaviortree_cpp_v3/basic_types.h"
-#include "behaviortree_cpp_v3/bt_factory.h"
-#include "behaviortree_cpp_v3/utils/shared_library.h"
 #include "geometry_msgs/msg/vector3_stamped.hpp"
-#include "nav2_behavior_tree/behavior_tree_engine.hpp"
 
 const std::string ArucoAction::output = "ARTag";
 /** Template specialization to convert a string to Position2D. */
@@ -48,9 +44,8 @@ BT::NodeStatus ArucoAction::tick()
     }
 }
 
-ArucoAction::ArucoAction(const std::string& name, const std::string&,
-                         const BT::NodeConfiguration& conf)
-    : BT::SyncActionNode(name, conf)
+ArucoAction::ArucoAction(const std::string& name, const BT::NodeConfig& config)
+    : BT::SyncActionNode(name, config)
 {
     // NOLINTNEXTLINE
     using namespace std::placeholders;
@@ -89,9 +84,9 @@ void ArucoAction::transformhelper(const geometry_msgs::msg::PoseArray::SharedPtr
 
 void ArucoAction::topic_callback(const geometry_msgs::msg::PoseArray::SharedPtr msg)
 {
-    m_node_vector = {};
-    for (const auto& pose : msg->poses) {
-        m_node_vector.push_back(pose);
+    m_node_vector = msg->poses;
+    if (m_node_vector.empty()) {
+        return;
     }
     geometry_msgs::msg::Vector3 latest_position;
     std::vector<geometry_msgs::msg::Pose> poses_to_average;
@@ -103,9 +98,9 @@ void ArucoAction::topic_callback(const geometry_msgs::msg::PoseArray::SharedPtr 
     // loop through the rest of the poses and if the coordinates of a pose are
     // similar to the coordinates of the first pose add it to the separate vector
     for (unsigned int i = 1; i < m_node_vector.size(); i++) {
-        if (abs(m_node_vector[i].position.x - latest_position.x) < 1 &&
-            abs(m_node_vector[i].position.y - latest_position.y) < 1 &&
-            abs(m_node_vector[i].position.z - latest_position.z) < 1) {
+        if (std::abs(m_node_vector[i].position.x - latest_position.x) < 1 &&
+            std::abs(m_node_vector[i].position.y - latest_position.y) < 1 &&
+            std::abs(m_node_vector[i].position.z - latest_position.z) < 1) {
             poses_to_average.push_back(m_node_vector[i]);
         }
     }
@@ -132,10 +127,5 @@ void ArucoAction::topic_callback(const geometry_msgs::msg::PoseArray::SharedPtr 
 
 BT_REGISTER_NODES(factory)
 {
-    BT::NodeBuilder builder = [](const std::string& name,
-                                 const BT::NodeConfiguration& config) {
-        return std::make_unique<ArucoAction>(name, "aruco", config);
-    };
-
-    factory.registerBuilder<ArucoAction>("Aruco", builder);
+    factory.registerNodeType<ArucoAction>("Aruco");
 }

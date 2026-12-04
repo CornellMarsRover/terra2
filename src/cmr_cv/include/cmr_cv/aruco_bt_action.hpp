@@ -1,8 +1,7 @@
-#include <behaviortree_cpp_v3/action_node.h>
-#include <behaviortree_cpp_v3/bt_factory.h>
-#include <behaviortree_cpp_v3/tree_node.h>
-#include <tf2_ros/buffer.h>
-#include <tf2_ros/transform_listener.h>
+#include <behaviortree_cpp/action_node.h>
+#include <behaviortree_cpp/bt_factory.h>
+#include <tf2_ros/buffer.hpp>
+#include <tf2_ros/transform_listener.hpp>
 
 #include <builtin_interfaces/msg/time.hpp>
 #include <geometry_msgs/msg/detail/vector3__struct.hpp>
@@ -26,8 +25,7 @@
 class ArucoAction : public BT::SyncActionNode
 {
   public:
-    ArucoAction(const std::string& name, const std::string& action_name,
-                const BT::NodeConfiguration& conf);
+    ArucoAction(const std::string& name, const BT::NodeConfig& config);
 
     /**
      * detected; posts the latest position to the blackboard that is the average of

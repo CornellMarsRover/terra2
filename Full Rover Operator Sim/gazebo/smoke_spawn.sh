@@ -12,7 +12,7 @@ bridge=
 cleanup() {
   if [[ -n $bridge ]]; then kill "$bridge" 2>/dev/null || true; wait "$bridge" 2>/dev/null || true; fi
   if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
-  rm -f -- "$work"/*.sdf "$work"/*.urdf "$work"/*.obj "$work"/*.stl "$work"/*.log
+  rm -f -- "$work"/*.sdf "$work"/*.urdf "$work"/*.obj "$work"/*.mtl "$work"/*.stl "$work"/*.log
   rmdir -- "$work"
 }
 trap cleanup EXIT

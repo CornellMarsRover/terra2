@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Loopback browser controls backed by actual Gazebo joint/odometry feedback."""
+import argparse
+import math
+import os
+import sys
+from pathlib import Path
+from threading import Thread
+from time import monotonic
+
+import rclpy
+from nav_msgs.msg import Odometry
+from rclpy.node import Node
+from rclpy.impl.implementation_singleton import rclpy_implementation
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import JointState
+from std_msgs.msg import Float64
+
+from compose_model import ARM_JOINTS, COMMANDS, STEER_JOINTS, WHEEL_JOINTS
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "operator-station" / "ros_sim"))
+from gateway import make_server, Gateway
+from model import Sim, RADII
+
+
+class Controls(Node):
+    def __init__(self, gateway):
+        super().__init__("terra_gazebo_controls")
+        self.gateway = gateway
+        self.sim = Sim()  # target generation; never authoritative for position or velocity
+        self.last_tick = monotonic()
+        self.last_joint = self.last_odom = -1e9
+        self.joints, self.velocities = {}, {}
+        self.odom = None
+        self.was_ready = False
+        self.last_mode = None
+        self.command_pub = {j: self.create_publisher(Float64, f"/terra_gz/cmd/{j}", 5)
+                           for j in COMMANDS}
+        self.create_subscription(JointState, "/terra_gz/joints", self.read_joints,
+                                 qos_profile_sensor_data)
+        self.create_subscription(Odometry, "/terra_gz/odom", self.read_odom,
+                                 qos_profile_sensor_data)
+        self.create_timer(.025, self.tick)
+
+    def read_joints(self, msg):
+        p = dict(zip(msg.name, msg.position))
+        if not all(j in p and math.isfinite(p[j]) for j in COMMANDS):
+            return
+        self.joints = p
+        self.velocities = dict(zip(msg.name, msg.velocity))
+        self.last_joint = monotonic()
+
+    def read_odom(self, msg):
+        p, o = msg.pose.pose.position, msg.pose.pose.orientation
+        t = msg.twist.twist
+        v = [p.x, p.y, o.x, o.y, o.z, o.w, t.linear.x, t.linear.y, t.angular.z]
+        if all(map(math.isfinite, v)):
+            self.odom = msg
+            self.last_odom = monotonic()
+
+    def send(self, name, value):
+        self.command_pub[name].publish(Float64(data=float(value)))
+
+    def tick(self):
+        now = monotonic()
+        dt = now - self.last_tick
+        self.last_tick = now
+        mode, raw, events, _ = self.gateway.take(now)
+        ready = now - min(self.last_joint, self.last_odom) < .5
+        if not ready:
+            for name in WHEEL_JOINTS:
+                self.send(name, 0.)
+            with self.gateway.lock:
+                self.gateway.state = {}
+            self.was_ready = False
+            return
+
+        if not self.was_ready or (mode == "arm" and self.last_mode != "arm"):
+            for i, j in enumerate(ARM_JOINTS):
+                self.sim.q[i] = min(self.sim.hi[i], max(self.sim.lo[i], self.joints[j]))
+        self.was_ready = True
+        self.last_mode = mode
+        for event in events:
+            self.sim.event(event)
+        for m, j in zip(self.sim.modules, STEER_JOINTS, strict=True):
+            m["angle"] = self.joints[j]
+        self.sim.tick(raw, mode, dt)
+        feedback = []
+        for m, steer, roll, radius in zip(
+                self.sim.modules, STEER_JOINTS, WHEEL_JOINTS, RADII, strict=True):
+            a = self.joints[steer]
+            error = math.remainder(m["angle"] - a, math.tau)
+            speed = (m["speed"] / radius) * max(0., math.cos(error))**3
+            self.send(steer, a + error)
+            self.send(roll, speed)
+            v = self.velocities.get(roll, 0.)
+            feedback.append({"angle": a, "roll": self.joints[roll],
+                             "speed": v * radius if math.isfinite(v) else 0.})
+        # Keep the last arm target in drive/stop instead of feeding measured jitter
+        # back through a servo. Synchronize on first fresh data and on mode changes.
+        for j, target in zip(ARM_JOINTS, self.sim.q, strict=True):
+            self.send(j, target)
+        p, o = self.odom.pose.pose.position, self.odom.pose.pose.orientation
+        twist = self.odom.twist.twist
+        state = {
+            "x": p.x, "y": p.y,
+            "heading": math.atan2(2*(o.w*o.z + o.x*o.y), 1-2*(o.y*o.y+o.z*o.z)),
+            "q": [self.joints[j] for j in ARM_JOINTS],
+            "wheels": feedback, "twist": [twist.linear.x, twist.linear.y, twist.angular.z],
+            "grip": self.sim.grip, "limited": bool(self.sim.limited),
+            "cameras": False, "backend": "gazebo",
+        }
+        with self.gateway.lock:
+            self.gateway.state = state
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=4174)
+    args = parser.parse_args()
+    if os.environ.get("ROS_AUTOMATIC_DISCOVERY_RANGE") != "LOCALHOST":
+        raise SystemExit("Run via the isolated Gazebo launcher.")
+    gateway = Gateway({})
+    server = make_server(gateway, args.port)
+    rpc = Thread(target=server.serve_forever, daemon=True)
+    rpc.start()
+    rclpy.init()
+    node = Controls(gateway)
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        pass
+    except rclpy_implementation.RCLError:
+        if rclpy.ok():
+            raise
+    finally:
+        node.destroy_node()
+        server.shutdown()
+        server.server_close()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

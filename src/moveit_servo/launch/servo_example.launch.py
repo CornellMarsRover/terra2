@@ -5,6 +5,7 @@ from launch_ros.actions import Node
 from ament_index_python.packages import get_package_share_directory
 from launch_ros.actions import ComposableNodeContainer
 from launch_ros.descriptions import ComposableNode
+from launch_ros.parameter_descriptions import ParameterValue
 from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
@@ -137,6 +138,9 @@ def generate_launch_description():
                 package="moveit_servo",
                 plugin="moveit_servo::JoyToServoPub",
                 name="controller_to_servo_node",
+                parameters=[{"with_demo_obstacles": ParameterValue(
+                    LaunchConfiguration("with_demo_obstacles"), value_type=bool
+                )}],
             ),
             ComposableNode(
                 package="joy",
@@ -163,6 +167,7 @@ def generate_launch_description():
     return LaunchDescription(
         [
             DeclareLaunchArgument("use_rviz", default_value="true"),
+            DeclareLaunchArgument("with_demo_obstacles", default_value="false"),
             DeclareLaunchArgument(
                 "enable_controller",
                 default_value="false",

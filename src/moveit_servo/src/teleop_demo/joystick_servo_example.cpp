@@ -48,10 +48,10 @@
 #include <rclcpp/qos.hpp>
 #include <rclcpp/subscription.hpp>
 #include <rclcpp/time.hpp>
+#include <rclcpp/timer.hpp>
 #include <rclcpp/utilities.hpp>
 #include <sensor_msgs/msg/joy.hpp>
 #include <std_srvs/srv/trigger.hpp>
-#include <thread>
 
 // We'll just set up parameters here
 const std::string JOY_TOPIC = "/arm_controller/cmd_vel";
@@ -145,23 +145,13 @@ bool convertJoyToCmd(const std::vector<float>& axes, const std::vector<int>& but
     return true;
 }
 
-/** \brief // This should update the frame_to_publish_ as needed for changing command
- * frame via controller
- * @param frame_name Set the command frame to this
- * @param buttons The vector of discrete controller button values
- */
-void updateCmdFrame(std::string& frame_name, const std::vector<int>& buttons)
-{
-    frame_name = BASE_FRAME_ID;
-}
-
 namespace moveit_servo
 {
 class JoyToServoPub : public rclcpp::Node
 {
   public:
     JoyToServoPub(const rclcpp::NodeOptions& options)
-        : Node("joy_to_twist_publisher", options), frame_to_publish_(BASE_FRAME_ID)
+        : Node("joy_to_twist_publisher", options)
     {
         // Setup pub/sub
         joy_sub_ = this->create_subscription<sensor_msgs::msg::Joy>(
@@ -174,22 +164,28 @@ class JoyToServoPub : public rclcpp::Node
             TWIST_TOPIC, rclcpp::SystemDefaultsQoS());
         joint_pub_ = this->create_publisher<control_msgs::msg::JointJog>(
             JOINT_TOPIC, rclcpp::SystemDefaultsQoS());
-        collision_pub_ = this->create_publisher<moveit_msgs::msg::PlanningScene>(
-            "/planning_scene", rclcpp::SystemDefaultsQoS());
 
         // Create a service client to start the ServoNode
         servo_start_client_ =
             this->create_client<std_srvs::srv::Trigger>("/servo_node/start_servo");
-        servo_start_client_->wait_for_service(std::chrono::seconds(1));
-        servo_start_client_->async_send_request(
-            std::make_shared<std_srvs::srv::Trigger::Request>());
+        servo_start_timer_ = create_wall_timer(std::chrono::milliseconds(200), [this]() {
+            if (servo_start_client_->service_is_ready()) {
+                servo_start_timer_->cancel();
+                servo_start_client_->async_send_request(
+                    std::make_shared<std_srvs::srv::Trigger::Request>());
+            }
+        });
 
-        // Load the collision scene asynchronously
-        collision_pub_thread_ = std::thread([this]() {
-            rclcpp::sleep_for(std::chrono::seconds(3));
+        if (!declare_parameter("with_demo_obstacles", false)) {
+            return;
+        }
+        collision_pub_ = this->create_publisher<moveit_msgs::msg::PlanningScene>(
+            "/planning_scene", rclcpp::SystemDefaultsQoS());
+        collision_scene_timer_ = create_wall_timer(std::chrono::seconds(3), [this]() {
+            collision_scene_timer_->cancel();
             // Create collision object, in the way of servoing
             moveit_msgs::msg::CollisionObject collision_object;
-            collision_object.header.frame_id = "panda_link0";
+            collision_object.header.frame_id = BASE_FRAME_ID;
             collision_object.id = "box";
 
             shape_msgs::msg::SolidPrimitive table_1;
@@ -200,6 +196,7 @@ class JoyToServoPub : public rclcpp::Node
             table_1_pose.position.x = 0.6;
             table_1_pose.position.y = 0.0;
             table_1_pose.position.z = 0.4;
+            table_1_pose.orientation.w = 1.0;
 
             shape_msgs::msg::SolidPrimitive table_2;
             table_2.type = table_2.BOX;
@@ -209,6 +206,7 @@ class JoyToServoPub : public rclcpp::Node
             table_2_pose.position.x = 0.0;
             table_2_pose.position.y = 0.5;
             table_2_pose.position.z = 0.25;
+            table_2_pose.orientation.w = 1.0;
 
             collision_object.primitives.push_back(table_1);
             collision_object.primitive_poses.push_back(table_1_pose);
@@ -226,30 +224,27 @@ class JoyToServoPub : public rclcpp::Node
         });
     }
 
-    ~JoyToServoPub() override
-    {
-        if (collision_pub_thread_.joinable()) collision_pub_thread_.join();
-    }
-
     void joyCB(const sensor_msgs::msg::Joy::ConstSharedPtr& msg)
     {
+        if (msg->axes.size() <= D_PAD_Y || msg->buttons.size() <= RIGHT_BUMPER) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+                                 "Ignoring incomplete arm controller input");
+            return;
+        }
         // Create the messages we might publish
         auto twist_msg = std::make_unique<geometry_msgs::msg::TwistStamped>();
         auto joint_msg = std::make_unique<control_msgs::msg::JointJog>();
 
-        // This call updates the frame for twist commands
-        updateCmdFrame(frame_to_publish_, msg->buttons);
-
         // Convert the joystick message to Twist or JointJog and publish
         if (convertJoyToCmd(msg->axes, msg->buttons, twist_msg, joint_msg)) {
             // publish the TwistStamped
-            twist_msg->header.frame_id = frame_to_publish_;
+            twist_msg->header.frame_id = BASE_FRAME_ID;
             twist_msg->header.stamp = this->now();
             twist_pub_->publish(std::move(twist_msg));
         } else {
             // publish the JointJog
             joint_msg->header.stamp = this->now();
-            joint_msg->header.frame_id = "panda_link3";
+            joint_msg->header.frame_id = BASE_FRAME_ID;
             joint_pub_->publish(std::move(joint_msg));
         }
     }
@@ -261,9 +256,8 @@ class JoyToServoPub : public rclcpp::Node
     rclcpp::Publisher<moveit_msgs::msg::PlanningScene>::SharedPtr collision_pub_;
     rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr servo_start_client_;
 
-    std::string frame_to_publish_;
-
-    std::thread collision_pub_thread_;
+    rclcpp::TimerBase::SharedPtr servo_start_timer_;
+    rclcpp::TimerBase::SharedPtr collision_scene_timer_;
 };  // class JoyToServoPub
 
 }  // namespace moveit_servo

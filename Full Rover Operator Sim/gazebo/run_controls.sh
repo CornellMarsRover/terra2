@@ -46,7 +46,9 @@ fi
 setsid python3 "$here/operator_controls.py" &
 jobs+=($!)
 echo "Gazebo operator station at http://127.0.0.1:4174/?ros=1"
-if [[ "${1:-}" == "--test" ]]; then
+if [[ "${1:-}" == "--steering-test" ]]; then
+    python3 "$here/test_steering_live.py" "${@:2}"
+elif [[ "${1:-}" == "--test" ]]; then
     result=0
     python3 "$here/test_controls_live.py" || result=$?
     if [[ -n "${TERRA_GZ_CAPTURE:-}" ]]; then

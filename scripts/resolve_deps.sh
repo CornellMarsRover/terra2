@@ -1,9 +1,15 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -eo pipefail
 
-# Run 'rosdep install' on the ROS workspace
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+source /opt/ros/jazzy/setup.bash
 
-pushd "$CMR_ROOT/terra2/" &> /dev/null
-rosdep update
-rosdep install -i --from-path src --rosdistro $ROS_DISTRO -y
-popd &> /dev/null
+apt=(apt-get)
+if (( EUID != 0 )); then
+    apt=(sudo apt-get)
+fi
 
+# Noble packages with no rosdep mapping.
+"${apt[@]}" install -y --no-install-recommends gir1.2-gstreamer-1.0 python3-serial-asyncio
+rosdep install --from-paths src --ignore-src --rosdistro jazzy -y \
+    --skip-keys 'gir1.2-gstreamer-1.0 python3-serial-asyncio'

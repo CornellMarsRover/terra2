@@ -1,11 +1,7 @@
 {
   "name": "Terra",
-  "image": "cornellmarsrover/dev:latest",
-  "mounts": [
-    "source=${localWorkspaceFolder}/..,target=/cmr,type=bind",
-    "source=${env:HOME}/.ssh,target=/home/cmr/.ssh,type=bind"
-  ],
-  "workspaceFolder": "/cmr/terra2",
+  "image": "ros:jazzy-ros-base",
+  "postCreateCommand": "apt-get update && apt-get install -y --no-install-recommends python3-colcon-common-extensions python3-rosdep && (test -e /etc/ros/rosdep/sources.list.d/20-default.list || rosdep init) && rosdep update --rosdistro jazzy && bash scripts/resolve_deps.sh",
   "customizations": {
     "vscode": {
       "extensions": [
@@ -36,9 +32,6 @@
   },
   "runArgs": [
     "--network=host",
-    "--cap-add=SYS_PTRACE",
-    "--security-opt=seccomp:unconfined",
-    "--security-opt=apparmor:unconfined",
     "--volume=/tmp/.X11-unix:/tmp/.X11-unix"
   ]
   // X11 can be set up with https://gist.github.com/paul-krohn/e45f96181b1cf5e536325d1bdee6c949

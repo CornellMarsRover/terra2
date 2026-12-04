@@ -1,15 +1,9 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -eo pipefail
 
-# Runs a build on the ROS workspace.
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+source /opt/ros/jazzy/setup.bash
 
-pushd "$CMR_ROOT/terra2" &>/dev/null
-source install/setup.bash
-CC=clang CXX=clang++ colcon build --cmake-args -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "$@"
-retval=$?
-if [[ $retval -ne 0 ]];
-then
-  echo "CMR_EXIT_STATUS=$retval"
-  exit $retval
-fi
-
-popd &>/dev/null
+export CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-3}"
+exec colcon build --base-paths src --parallel-workers 2 --symlink-install \
+    --cmake-args -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "$@"

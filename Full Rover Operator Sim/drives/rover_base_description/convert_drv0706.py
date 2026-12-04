@@ -8,6 +8,7 @@ import re
 
 import numpy as np
 from generate import build
+from fit_wheel_mounts import fit_wheel_mounts
 from glb_mesh import GLB
 
 HARDWARE = re.compile(r"^(MCMASTER|[0-9]{5}[A-Z][0-9]+[_:]|ISO |DIN |ANSI )", re.I)
@@ -146,6 +147,7 @@ def convert(source, out):
         cfg['corners'][side] = dict(steer_xyz=vec(pivot),hub_from_steer=vec(hub-pivot),
                                     radius=round(float(radius),8),width=round(float(width),8))
 
+    fit_wheel_mounts(cfg, out/'meshes')
     (out/'rover_base.json').write_text(json.dumps(cfg,indent=2)+'\n')
     (out/'geometry_report.json').write_text(json.dumps(dict(
         source=source.name, source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),

@@ -44,7 +44,43 @@
   </joint>
   <link name="front_right_steer">
     <visual>
-      <origin xyz="0 0 0" rpy="0 0 0" />
+      <origin xyz="0 0 -0.01" rpy="0 0 0" />
+      <geometry>
+        <cylinder radius="0.035" length="0.022" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 0 -0.0225" rpy="0 0 0" />
+      <geometry>
+        <box size="0.054 0.182 0.013" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 -0.0765 -0.04" rpy="0 0 0" />
+      <geometry>
+        <box size="0.038 0.02 0.039" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 0.0765 -0.04" rpy="0 0 0" />
+      <geometry>
+        <box size="0.038 0.02 0.039" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 0.06195 -0.04414728" rpy="0 0 0" />
       <geometry>
         <mesh filename="meshes/front_right_steer.obj" scale="1 1 1" />
       </geometry>
@@ -82,18 +118,54 @@
   <joint name="front_right_steer_joint" type="continuous">
     <parent link="sim_chassis" />
     <child link="front_right_steer" />
-    <origin xyz="0.39159369 -0.39159369 0.29465272" rpy="0 0 0" />
+    <origin xyz="0.3822 -0.45095 0.3388" rpy="0 0 0" />
     <axis xyz="0 0 1" />
   </joint>
   <joint name="front_right_wheel_joint" type="continuous">
     <parent link="front_right_steer" />
     <child link="front_right_wheel" />
-    <origin xyz="-0 -0.06195 -0.14820483" rpy="0 0 0" />
+    <origin xyz="0 0 -0.19235211" rpy="0 0 0" />
     <axis xyz="0 1 0" />
   </joint>
   <link name="rear_right_steer">
     <visual>
-      <origin xyz="0 0 0" rpy="0 0 0" />
+      <origin xyz="0 0 -0.01" rpy="0 0 0" />
+      <geometry>
+        <cylinder radius="0.035" length="0.022" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 0 -0.0225" rpy="0 0 0" />
+      <geometry>
+        <box size="0.054 0.182 0.013" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 -0.0765 -0.04" rpy="0 0 0" />
+      <geometry>
+        <box size="0.038 0.02 0.039" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 0.0765 -0.04" rpy="0 0 0" />
+      <geometry>
+        <box size="0.038 0.02 0.039" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 0.06195 -0.04414728" rpy="0 0 0" />
       <geometry>
         <mesh filename="meshes/rear_right_steer.obj" scale="1 1 1" />
       </geometry>
@@ -131,18 +203,54 @@
   <joint name="rear_right_steer_joint" type="continuous">
     <parent link="sim_chassis" />
     <child link="rear_right_steer" />
-    <origin xyz="-0.39159369 -0.39159369 0.29465272" rpy="0 0 0" />
+    <origin xyz="-0.407 -0.4534 0.3388" rpy="0 0 0" />
     <axis xyz="0 0 1" />
   </joint>
   <joint name="rear_right_wheel_joint" type="continuous">
     <parent link="rear_right_steer" />
     <child link="rear_right_wheel" />
-    <origin xyz="-0 -0.06195 -0.14820483" rpy="0 0 0" />
+    <origin xyz="0 0 -0.19235211" rpy="0 0 0" />
     <axis xyz="0 1 0" />
   </joint>
   <link name="rear_left_steer">
     <visual>
-      <origin xyz="0 0 0" rpy="0 0 0" />
+      <origin xyz="0 0 -0.01" rpy="0 0 0" />
+      <geometry>
+        <cylinder radius="0.035" length="0.022" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 0 -0.0225" rpy="0 0 0" />
+      <geometry>
+        <box size="0.054 0.182 0.013" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 -0.0765 -0.04" rpy="0 0 0" />
+      <geometry>
+        <box size="0.038 0.02 0.039" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 0.0765 -0.04" rpy="0 0 0" />
+      <geometry>
+        <box size="0.038 0.02 0.039" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 0.06195 -0.04414728" rpy="0 0 0" />
       <geometry>
         <mesh filename="meshes/rear_left_steer.obj" scale="1 1 1" />
       </geometry>
@@ -180,18 +288,54 @@
   <joint name="rear_left_steer_joint" type="continuous">
     <parent link="sim_chassis" />
     <child link="rear_left_steer" />
-    <origin xyz="-0.39159369 0.39159369 0.29465272" rpy="0 0 0" />
+    <origin xyz="-0.4094 0.3358 0.3388" rpy="0 0 0" />
     <axis xyz="0 0 1" />
   </joint>
   <joint name="rear_left_wheel_joint" type="continuous">
     <parent link="rear_left_steer" />
     <child link="rear_left_wheel" />
-    <origin xyz="-0 -0.06195 -0.14820483" rpy="0 0 0" />
+    <origin xyz="0 0 -0.19235211" rpy="0 0 0" />
     <axis xyz="0 1 0" />
   </joint>
   <link name="front_left_steer">
     <visual>
-      <origin xyz="0 0 0" rpy="0 0 0" />
+      <origin xyz="0 0 -0.01" rpy="0 0 0" />
+      <geometry>
+        <cylinder radius="0.035" length="0.022" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 0 -0.0225" rpy="0 0 0" />
+      <geometry>
+        <box size="0.054 0.182 0.013" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 -0.0765 -0.04" rpy="0 0 0" />
+      <geometry>
+        <box size="0.038 0.02 0.039" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 0.0765 -0.04" rpy="0 0 0" />
+      <geometry>
+        <box size="0.038 0.02 0.039" />
+      </geometry>
+      <material name="cad_691fa7e21d">
+        <color rgba="0.5 0.55 0.59 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0 0.06195 -0.04414728" rpy="0 0 0" />
       <geometry>
         <mesh filename="meshes/front_left_steer.obj" scale="1 1 1" />
       </geometry>
@@ -229,13 +373,13 @@
   <joint name="front_left_steer_joint" type="continuous">
     <parent link="sim_chassis" />
     <child link="front_left_steer" />
-    <origin xyz="0.39159369 0.39159369 0.29465272" rpy="0 0 0" />
+    <origin xyz="0.37975 0.3382 0.3388" rpy="0 0 0" />
     <axis xyz="0 0 1" />
   </joint>
   <joint name="front_left_wheel_joint" type="continuous">
     <parent link="front_left_steer" />
     <child link="front_left_wheel" />
-    <origin xyz="-0 -0.06195 -0.14820483" rpy="0 0 0" />
+    <origin xyz="0 0 -0.19235211" rpy="0 0 0" />
     <axis xyz="0 1 0" />
   </joint>
 </robot>

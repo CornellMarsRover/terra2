@@ -19,7 +19,7 @@ the simulation, its controllers, and the loopback HTTP server. Control is
 simulation-only: ROS domain 179, localhost discovery, unique Gazebo partition.
 
 The robot uses four independently steered and driven modules. The wheels are
-throttled until the steering aligns. The estimated link masses, box inertias,
+throttled until the steering aligns. The wheels are centered beneath the CAD bearing seats, and gray visual couplers bridge the source export gap without adding contact geometry. The estimated link masses, box inertias,
 wheel cylinders, ground and friction are for simulation preview, not
 calibration. Arm IK/FK use the seated mount and the ±90° shoulder limit.
 Arm collision geometry and a physical gripper are not modeled. The six

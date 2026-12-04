@@ -61,5 +61,20 @@ for corner in cfg['corners']:
     wj=urdf.find(f"joint[@name='{corner}_wheel_joint']")
     assert sj.find('axis').get('xyz')=='0 0 1' and wj.find('axis').get('xyz')=='0 1 0'
     assert wj.find('parent').get('link')==corner+'_steer'
+# Independently verify seat measurements, wheel axes through the seat,
+# unchanged tire contact, and visual interface clearance beyond the tread.
+suspension = np.array([[float(x) for x in line.split()[1:4]]
+    for line in (p/"meshes"/"suspension.obj").open() if line.startswith("v ")])
+for name, wheel in cfg["corners"].items():
+    seat = np.array(wheel["bearing_seat"])
+    rim = suspension[(np.linalg.norm(suspension[:, :2]-seat[:2], axis=1)<.05) &
+                     (np.abs(suspension[:, 2]-seat[2])<.00006)]
+    assert len(rim) >= 100 and np.allclose((rim.min(0)+rim.max(0))/2, seat, atol=.00006)
+    assert np.allclose(wheel["steer_xyz"], seat) and wheel["hub_from_steer"][:2] == [0.,0.]
+    assert abs(seat[2] + wheel["hub_from_steer"][2] - wheel["radius"]) < .0003
+    bridge, legs = wheel["sim_interface"][1], wheel["sim_interface"][2:]
+    assert seat[2]+bridge["xyz"][2]-.5*bridge["size"][2] > 2*wheel["radius"]+.010
+    assert all(abs(leg["xyz"][1])-.5*leg["size"][1] > .5*wheel["width"]+.007 for leg in legs)
+    assert len(links[name+"_steer"].findall("visual")) == 5
 if __name__=='__main__':
-    print('Verified: URDF joint tree, 15 meshes, triangle indices/area, and CAD-derived tire dimensions/contact plane.')
+    print('Verified: URDF joint tree, 15 meshes, triangle indices/area, and aligned suspension seats, unobstructed tire clearance, and level contact.')

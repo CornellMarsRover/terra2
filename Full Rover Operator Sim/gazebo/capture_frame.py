@@ -42,11 +42,11 @@ def png(msg, path):
                      chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
-def main(path):
+def main(path, topic="/terra_gz/preview"):
     rclpy.init()
     node = rclpy.create_node("terra_overview_capture")
     frames = []
-    node.create_subscription(Image, "/terra_gz/preview", frames.append, qos_profile_sensor_data)
+    node.create_subscription(Image, topic, frames.append, qos_profile_sensor_data)
     try:
         end = monotonic() + 18
         while not frames and monotonic() < end:
@@ -61,4 +61,4 @@ def main(path):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), *sys.argv[2:])

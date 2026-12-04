@@ -15,14 +15,15 @@ wheel groups. No arm geometry, arm controls, or hardware plugins are included.
   retained tire mesh measures about 293 mm diameter × 114 mm wide. All URDF
   lengths are in metres; the root origin is at floor height under the steer
   grid. Forward is defined toward Inventor +X, left toward −Z, up toward +Y.
-- The suspension is fixed at the exported pose. Steering pivots are inferred
-  from the actuator stack origins. The arm mount aligns the 0596 flange and yaw
-  axis with the round-ended deck slot. See the [station mount notes](../../operator-station/README.md#drv-0706-geometry). Check the actual steering grouping and
-  pivots, wheel/mount clearances, and mass properties before using it for
-  physical simulation. The unresolved CAD wheel positioning itself was
-  not edited.
-  The rendered zero pose shows a gap between each upright and its steering
-  assembly; it is not filled by invented geometry.
+- The suspension is fixed at the exported pose. Each steering axis is centered
+  on the corresponding 85 mm suspension bearing seat, rather than the detached
+  actuator-stack origin. Wheel centers share the steering axes in XY; their CAD
+  floor contact height is preserved. The gray couplers are simulation-only
+  visuals across the missing interface in the export. They clear the tire
+  envelope and add no collision geometry. No Inventor parts or mates changed.
+- The arm mount aligns the 0596 flange and yaw axis with the round-ended deck
+  slot. See the [station mount notes](../../operator-station/README.md#drv-0706-geometry).
+  Verify the real mount assembly and mass properties before hardware use.
 - Display meshes are welded on a 0.1 mm grid; named catalogue fasteners and
   redundant/degenerate triangles were omitted. Materials are simplified.
   Retain ownership and sharing restrictions of the original team CAD.

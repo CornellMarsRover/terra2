@@ -16,6 +16,14 @@ function makeBase(rover) {
     roll.name = name + '_wheel';
     steer.position.set(...corner.steer_xyz);
     roll.position.set(...corner.hub_from_steer);
+    const interfaceMaterial = new T.MeshStandardMaterial({color:0x808c96, roughness:.7});
+    for (const part of corner.sim_interface ?? []) {
+      const geometry = part.kind === 'box' ? new T.BoxGeometry(...part.size) :
+        new T.CylinderGeometry(part.radius, part.radius, part.length, 24).rotateX(Math.PI / 2);
+      const visual = new T.Mesh(geometry, interfaceMaterial);
+      visual.position.set(...part.xyz);
+      steer.add(visual);
+    }
     rover.add(steer);
     steer.add(roll);
     links[steer.name] = steer;
@@ -25,11 +33,13 @@ function makeBase(rover) {
 
   const loader = new OBJLoader();
   const ready = Promise.all(Object.entries(roverGeometry.meshes).flatMap(([link, entries]) =>
-    entries.map(async ({file, rgba}) => {
+    entries.map(async ({file, rgba, xyz = [0,0,0], rpy = [0,0,0]}) => {
       const group = await loader.loadAsync(meshFiles['../drives/rover_base_description/' + file]);
       const rgb = rgba.split(/\s+/).slice(0, 3).map(Number);
       const material = new T.MeshStandardMaterial({color: new T.Color(...rgb), roughness: 0.78});
       group.traverse(child => { if (child.isMesh) child.material = material; });
+      group.position.set(...xyz);
+      group.rotation.set(...rpy, 'ZYX');
       links[link].add(group);
     })
   ));

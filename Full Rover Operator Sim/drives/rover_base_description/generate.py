@@ -80,6 +80,12 @@ def build(cfg, out_dir):
         attrs = {"radius": fmt((radius,)), "length": fmt((width,))}
         # URDF cylinders point along local +Z; rotate onto the wheel's +Y axle.
         shape(wheel, "collision", "cylinder", attrs, rpy=(-math.pi/2, 0, 0))
+        for interface in spec.get("sim_interface", ()):
+            kind = interface["kind"]
+            dims = ({"size": fmt(vect(interface["size"], 3))} if kind == "box" else
+                    {"radius": fmt((interface["radius"],)),
+                     "length": fmt((interface["length"],))})
+            shape(steer_link, "visual", kind, dims, vect(interface["xyz"], 3), color="metal")
         if tire not in cfg["meshes"]:
             shape(wheel, "visual", "cylinder", attrs, rpy=(-math.pi/2, 0, 0), color="rubber")
 

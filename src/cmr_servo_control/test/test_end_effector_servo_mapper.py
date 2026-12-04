@@ -72,13 +72,15 @@ def test_incremental_servos_are_clamped():
     mapper = EndEffectorServoMapper()
 
     mapper.state["ee11"] = 150
-    mapper.state["ee15"] = 60
+    mapper.state["ee15"] = 76
 
     assert mapper.update([0] * 8, DPAD_UP) == []
     assert mapper.update([0] * 8, DPAD_NEUTRAL) == []
 
     buttons = [0] * 8
     buttons[5] = 1
+    assert mapper.update(buttons, DPAD_NEUTRAL) == [("ee15", 75)]
+    assert mapper.update([0] * 8, DPAD_NEUTRAL) == []
     assert mapper.update(buttons, DPAD_NEUTRAL) == []
 
 

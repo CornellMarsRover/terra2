@@ -1,9 +1,12 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -e
 
-# Runs all unit tests in the ROS workspace.
-
-pushd "$CMR_ROOT/terra2" &> /dev/null
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+if [[ "${1:-}" == --coverage ]]; then
+    bash scripts/build.sh --packages-up-to cmr_fabric --cmake-args \
+        -DCMAKE_BUILD_TYPE=Debug -DCMR_ENABLE_COVERAGE=ON
+fi
 bash scripts/test_wd.sh
-chmod +x $CMR_ROOT/terra2/scripts/llvm-cov-wrapper.sh
-bash scripts/code_coverage.sh --gcov-tool $CMR_ROOT/terra2/scripts/llvm-cov-wrapper.sh
-popd &>/dev/null
+if [[ "${1:-}" == --coverage ]]; then
+    bash scripts/code_coverage.sh
+fi

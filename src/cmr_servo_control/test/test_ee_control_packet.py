@@ -8,18 +8,21 @@ class FakeDualSense:
     pass
 
 
-def load_ee_control_module():
-    sys.modules.setdefault(
+def load_ee_control_module(monkeypatch):
+    monkeypatch.setitem(
+        sys.modules,
         "pydualsense",
         types.SimpleNamespace(pydualsense=FakeDualSense, TriggerModes=object),
     )
-    sys.modules.setdefault(
+    monkeypatch.setitem(
+        sys.modules,
         "hidapi",
         types.SimpleNamespace(Device=lambda path: object()),
     )
 
     repo_root = Path(__file__).resolve().parents[3]
     script_path = repo_root / "local_(no ROS)base_station_scripts" / "ee_control.py"
+    monkeypatch.syspath_prepend(str(script_path.parent))
     spec = importlib.util.spec_from_file_location("ee_control_for_test", script_path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -42,8 +45,8 @@ class FakeState:
     dpad = 8
 
 
-def test_packet_preserves_dpad_byte():
-    module = load_ee_control_module()
+def test_packet_preserves_dpad_byte(monkeypatch):
+    module = load_ee_control_module(monkeypatch)
     state = FakeState()
 
     state.dpad = module.DPAD_NEUTRAL
@@ -62,8 +65,8 @@ def test_packet_preserves_dpad_byte():
     assert module.format_data_for_udp(state)[12] == 6
 
 
-def test_square_and_circle_stay_in_existing_button_slots():
-    module = load_ee_control_module()
+def test_square_and_circle_stay_in_existing_button_slots(monkeypatch):
+    module = load_ee_control_module(monkeypatch)
     state = FakeState()
     state.square = True
     state.circle = True

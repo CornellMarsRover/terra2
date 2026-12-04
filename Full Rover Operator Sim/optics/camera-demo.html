@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rover camera comparison</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #121517; color: #edf0ec; }
+  body { margin: 0 auto; padding: 32px 24px; max-width: 1060px; }
+  h1 { margin: 0 0 8px; font-size: clamp(1.65rem, 4vw, 2.5rem); }
+  h2 { margin: 0 0 3px; font-size: 1.15rem; }
+  p { margin: 0; color: #b9c2bd; line-height: 1.5; }
+  .controls { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: center; padding: 14px 0; margin: 12px 0 8px; border-block: 1px solid #38413e; }
+  .effects { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  .time { display: flex; align-items: center; gap: 8px; }
+  input { accent-color: #f3b973; }
+  button, select { font: inherit; padding: 6px 10px; background: #252d2a; border: 1px solid #64736d; border-radius: 5px; color: inherit; }
+  :focus-visible { outline: 2px solid #f3b973; outline-offset: 3px; }
+  article { padding: 18px 0; border-bottom: 1px solid #38413e; }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 8px; }
+  figure { margin: 0; }
+  figcaption { padding: 4px 0; font-size: .9rem; }
+  figure:nth-child(2) figcaption { color: #f3b973; }
+  .view { position: relative; }
+  .overlay { position: absolute; inset: 0; background: transparent; pointer-events: none; }
+  .pose { margin-top: 4px; font-size: .83rem; font-variant-numeric: tabular-nums; }
+  canvas { width: 100%; display: block; background: #252e32; border-radius: 4px; }
+  #error { color: #ffc6bb; }
+  footer { margin-top: 14px; }
+  a { color: #f3b973; }
+  @media (max-width: 520px) { body { padding: 18px 12px; } .pair { gap: 8px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Rover camera comparison</h1>
+  <p>Watch three camera models on the same course. Toggle effects to see what changes. The checkerboard shows bent lines and skew. The bump shows shake and blur. The shaded crate makes noise easier to see.</p>
+</header>
+<div class="controls">
+  <button id="play" type="button">Pause</button>
+  <label class="time">Course time <input id="time" type="range" min="0" max="11.99" step="0.01" value="0"><output id="seconds">0.0 s</output></label>
+  <label>Pi lens <select id="piLens"><option>Standard</option><option>Wide</option></select></label>
+  <div class="effects" role="group" aria-label="Effects for the simulated feed">
+    <label><input id="lens" type="checkbox" checked> Distortion</label>
+    <label><input id="shake" type="checkbox" checked> Vibration</label>
+    <label><input id="blur" type="checkbox" checked> Exposure blur</label>
+    <label><input id="rolling" type="checkbox" checked> Rolling shutter</label>
+    <label><input id="grain" type="checkbox" checked> Noise</label>
+  </div>
+</div>
+<p id="tracking">Start the <a href="README.md">local demo server</a> to run ArUco detection and pose estimation.</p>
+<p id="error" role="alert" hidden>WebGL 2 could not start. Open this file in a browser with WebGL 2 enabled.</p>
+<main id="feeds"></main>
+<footer><p>Illustrative preview in a procedural 3D course. Field of view is nominal. The effect strengths are synthetic and deliberately easy to see. Read the <a href="camera-fidelity.md">camera fidelity guide</a> for Gazebo integration and hardware calibration.</p></footer>
+<template id="feed">
+  <article>
+    <h2></h2><p class="specs"></p>
+    <div class="pair">
+      <figure>
+        <figcaption>Baseline</figcaption>
+        <div class="view"><canvas role="img"></canvas><canvas class="overlay" aria-hidden="true"></canvas></div>
+        <p class="pose" hidden></p>
+      </figure>
+      <figure>
+        <figcaption>With simulated effects</figcaption>
+        <div class="view"><canvas role="img"></canvas><canvas class="overlay" aria-hidden="true"></canvas></div>
+        <p class="pose" hidden></p>
+      </figure>
+    </div>
+  </article>
+</template>
+
+<script id="fragment" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+in vec2 pixel;
+out vec4 result;
+uniform float time;
+uniform vec2 field;
+uniform vec2 sensor;
+uniform vec3 lens;
+uniform vec4 effects; // shake, exposure seconds, readout seconds, noise
+uniform bool mono;
+
+float hash(vec2 point) {
+  vec3 p = fract(vec3(point.xyx) * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+float terrainNoise(vec2 point) {
+  vec2 cell = floor(point);
+  vec2 f = smoothstep(0.0, 1.0, fract(point));
+  return mix(mix(hash(cell), hash(cell + vec2(1, 0)), f.x),
+             mix(hash(cell + vec2(0, 1)), hash(cell + 1.0), f.x), f.y);
+}
+
+float boxHit(vec3 origin, vec3 invRay, vec3 low, vec3 high) {
+  vec3 a = (low - origin) * invRay;
+  vec3 b = (high - origin) * invRay;
+  vec3 nearPlane = min(a, b);
+  vec3 farPlane = max(a, b);
+  float first = max(max(nearPlane.x, nearPlane.y), nearPlane.z);
+  float last = min(min(farPlane.x, farPlane.y), farPlane.z);
+  return first > 0.0 && first <= last ? first : 1e4;
+}
+
+float tagPattern(vec2 point, uint bits) {
+  // The inner cells are row-major DICT_4X4_50 bits from OpenCV's generateImageMarker.
+  ivec2 cell = ivec2(floor(6.0 * point));
+  if (cell.x == 0 || cell.x >= 5 || cell.y == 0 || cell.y >= 5) return 0.012;
+  uint shift = uint(15 - (cell.y - 1) * 4 - (cell.x - 1));
+  return ((bits >> shift) & 1u) == 1u ? 0.84 : 0.012;
+}
+
+vec3 scene(vec2 uv, float sampleTime) {
+  float bumpOffset = (sampleTime - 4.2) / 0.65;
+  float bump = exp(-bumpOffset * bumpOffset);
+  float bracket = effects.x * (0.13 + 0.87 * bump);
+  float yaw = 0.18 * sin(sampleTime * 0.75) + bracket * 0.036 * sin(sampleTime * 123.0);
+  float pitch = -0.14 + 0.10 * bump + bracket * 0.045 * sin(sampleTime * 107.0);
+  float roll = bracket * 0.04 * cos(sampleTime * 93.0);
+  vec3 origin = vec3(0.55 * sin(sampleTime * 0.61),
+                     1.30 + 0.16 * bump + bracket * 0.021 * sin(sampleTime * 101.0),
+                     -1.5 + 0.28 * sampleTime);
+  vec2 frame = mat2(cos(roll), sin(roll), -sin(roll), cos(roll)) * (uv * field);
+  vec3 ray = normalize(vec3(frame, 1.0));
+  ray.yz = mat2(cos(pitch), -sin(pitch), sin(pitch), cos(pitch)) * ray.yz;
+  ray.xz = mat2(cos(yaw), -sin(yaw), sin(yaw), cos(yaw)) * ray.xz;
+  vec3 invRay = 1.0 / ((step(0.0, ray) * 2.0 - 1.0) * max(abs(ray), vec3(1e-5)));
+
+  vec3 color = mix(vec3(0.53, 0.61, 0.63), vec3(0.19, 0.36, 0.49), smoothstep(0.0, 0.5, ray.y));
+  float azimuth = atan(ray.x, ray.z);
+  float ridge = 0.055 + 0.105 * terrainNoise(vec2(azimuth * 9.0, 14.0));
+  if (ray.y < ridge) {
+    color = mix(vec3(0.30, 0.18, 0.13), vec3(0.58, 0.40, 0.29), ray.y / ridge);
+  }
+
+  float nearest = 1e4;
+  if (ray.y < -0.009) {
+    nearest = -origin.y / ray.y;
+    vec2 ground = (origin + nearest * ray).xz;
+    float sand = terrainNoise(ground * 2.9) * 0.23 + terrainNoise(ground * 18.0) * 0.13;
+    color = vec3(0.39, 0.23, 0.12) + sand * vec3(0.65, 0.46, 0.30);
+    float track = abs(abs(ground.x) - 0.83);
+    if (track < 0.10 && fract(ground.y * 8.0 + ground.x) < 0.5) color *= 0.73;
+    color = mix(color, vec3(0.55, 0.42, 0.33), smoothstep(9.0, 37.0, nearest));
+  }
+
+  // Rigid target, dark crate, and striped course gates expose different artifacts.
+  float hit = boxHit(origin, invRay, vec3(-1.24, 0, 5.9), vec3(1.24, 2.30, 6.08));
+  if (hit < nearest) {
+    nearest = hit;
+    vec3 p = origin + hit * ray;
+    bool border = abs(p.x) > 1.15 || p.y < 0.15 || p.y > 2.17;
+    float tile = mod(floor((p.x + 1.0) * 5.0) + floor(p.y * 5.0), 2.0);
+    color = border ? vec3(0.70, 0.29, 0.055) : mix(vec3(0.025), vec3(0.84, 0.81, 0.70), tile);
+    // Both printed black borders are 0.90 m wide, with white space around them.
+    vec2 tag = vec2(abs(p.x) - 0.59, 1.26 - p.y);
+    if (all(lessThan(abs(tag), vec2(0.55)))) {
+      vec2 tagPixel = vec2(p.x < 0.0 ? -tag.x : tag.x, tag.y) / 0.90 + 0.5;
+      color = vec3(all(lessThan(abs(tag), vec2(0.45)))
+        ? tagPattern(tagPixel, p.x < 0.0 ? 0x0eb7u : 0xa554u) : 0.90);
+    }
+  }
+
+  hit = boxHit(origin, invRay, vec3(1.32, 0.0, 3.75), vec3(2.58, 1.03, 5.15));
+  if (hit < nearest) {
+    nearest = hit;
+    vec3 p = origin + hit * ray;
+    float slat = step(0.14, fract(p.y * 8.0)) * 0.04;
+    color = vec3(0.010, 0.027, 0.035) + slat * vec3(0.29, 0.50, 0.56);
+    if (p.y > 1.02) color += vec3(0.055, 0.069, 0.080);
+  }
+
+  for (int i = 0; i < 4; i++) {
+    float x = i < 2 ? -2.25 : 2.95;
+    float z = mod(float(i), 2.0) * 2.2 + 3.4;
+    hit = boxHit(origin, invRay, vec3(x, 0, z), vec3(x + 0.14, 2.4, z + 0.14));
+    if (hit < nearest) {
+      nearest = hit;
+      float stripe = step(0.50, fract((origin.y + hit * ray.y) * 3.4));
+      color = mix(vec3(0.87, 0.34, 0.026), vec3(0.95, 0.82, 0.58), stripe);
+    }
+  }
+  return color;
+}
+
+void main() {
+  float radius2 = dot(pixel * vec2(1.0, sensor.y / sensor.x), pixel * vec2(1.0, sensor.y / sensor.x));
+  vec2 rayPixel = pixel * (1.0 + lens.x * radius2 + lens.y * radius2 * radius2);
+  float rowStart = time + (1.0 - pixel.y) * 0.5 * effects.z;
+  vec3 light = scene(rayPixel, rowStart + effects.y * 0.5);
+  if (effects.y > 0.0) {
+    light += scene(rayPixel, rowStart + effects.y / 6.0);
+    light += scene(rayPixel, rowStart + effects.y * 5.0 / 6.0);
+    light /= 3.0;
+  }
+  light *= max(0.45, 1.0 - lens.z * radius2);
+  if (mono) light = vec3(dot(light, vec3(0.2126, 0.7152, 0.0722)));
+  if (effects.w > 0.0) {
+    vec2 seed = gl_FragCoord.xy + floor(time * 30.0) * vec2(31.0, 43.0);
+    float sampleNoise = hash(seed) + hash(seed + 41.7) + hash(seed + 9.4) - 1.5;
+    light += sampleNoise * effects.w * (0.35 + 0.65 * sqrt(max(light, 0.0)));
+  }
+  result = vec4(pow(clamp(light, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+}
+</script>
+
+<script>
+"use strict";
+
+const profiles = [
+  { name: "Arducam B0292", h: 60, v: 47, ratio: 4 / 3, readout: 0.024, exposure: 0.020, lens: [0.10, 0.035, 0.16], noise: 0.10 },
+  { name: "AndyMark am-5749", h: 70, v: 47.27, ratio: 8 / 5, readout: 0, exposure: 0.014, lens: [0.055, 0.015, 0.12], noise: 0.075, mono: true },
+  { name: "Raspberry Pi Camera Module 3", h: 66, v: 41, ratio: 16 / 9, readout: 0.029, exposure: 0.021, lens: [0.085, 0.03, 0.18], noise: 0.085 },
+];
+const wide = { h: 102, v: 67, lens: [0.21, 0.07, 0.24] };
+const get = (id) => document.getElementById(id);
+const views = profiles.map((profile) => {
+  const fragment = get("feed").content.cloneNode(true);
+  fragment.querySelector("h2").textContent = profile.name;
+  const specs = fragment.querySelector(".specs");
+  const frames = [...fragment.querySelectorAll("canvas[role=img]")];
+  const overlays = [...fragment.querySelectorAll(".overlay")];
+  const poses = [...fragment.querySelectorAll(".pose")];
+  frames.forEach((frame, i) => {
+    frame.width = 360;
+    frame.height = Math.round(frame.width / profile.ratio);
+    overlays[i].width = frame.width;
+    overlays[i].height = frame.height;
+    frame.setAttribute("aria-label", profile.name + (i ? ", simulated effects" : ", baseline"));
+  });
+  get("feeds").append(fragment);
+  return { profile, specs, poses, overlays: overlays.map((frame) => frame.getContext("2d")),
+    frames: frames.map((frame) => frame.getContext("2d", { willReadFrequently: true })) };
+});
+
+const surface = document.createElement("canvas");
+surface.width = Math.max(...views.map(({ frames }) => frames[0].canvas.width));
+surface.height = Math.max(...views.map(({ frames }) => frames[0].canvas.height));
+let draw;
+try {
+  draw = createRenderer();
+} catch (error) {
+  get("error").hidden = false;
+  console.error(error);
+}
+
+function createRenderer() {
+  const gl = surface.getContext("webgl2", { antialias: false, alpha: false });
+  if (!gl) throw new Error("WebGL 2 is unavailable.");
+
+  const program = gl.createProgram();
+  function attachShader(type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  attachShader(gl.VERTEX_SHADER, "#version 300 es\nout vec2 pixel;\nvoid main() { pixel = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0; gl_Position = vec4(pixel, 0, 1); }");
+  attachShader(gl.FRAGMENT_SHADER, get("fragment").textContent);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const uniforms = Object.fromEntries(
+    ["time", "field", "sensor", "lens", "effects", "mono"].map((name) => [name, gl.getUniformLocation(program, name)])
+  );
+
+  return (target, profile, time, options) => {
+    const { width, height } = target.canvas;
+    gl.viewport(0, 0, width, height);
+    gl.uniform1f(uniforms.time, time);
+    gl.uniform2f(uniforms.field, Math.tan(profile.h * Math.PI / 360), Math.tan(profile.v * Math.PI / 360));
+    gl.uniform2f(uniforms.sensor, width, height);
+    gl.uniform3fv(uniforms.lens, options.lens ? profile.lens : [0, 0, 0]);
+    gl.uniform4f(uniforms.effects, Number(Boolean(options.shake)), options.blur ? profile.exposure : 0,
+      options.rolling ? profile.readout : 0, options.grain ? profile.noise : 0);
+    gl.uniform1i(uniforms.mono, Number(Boolean(profile.mono)));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    target.drawImage(surface, 0, surface.height - height, width, height, 0, 0, width, height);
+  };
+}
+
+const time = get("time");
+const play = get("play");
+const piLens = get("piLens");
+const effects = ["lens", "shake", "blur", "rolling", "grain"];
+let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+let lastFrame = 0;
+let animationFrame;
+
+function cameraProfile(profile, index) {
+  return index === 2 && piLens.value === "Wide" ? { ...profile, ...wide } : profile;
+}
+
+function render() {
+  const t = Number(time.value);
+  get("seconds").value = t.toFixed(1) + " s";
+  if (!draw) return;
+  const options = Object.fromEntries(effects.map((name) => [name, get(name).checked]));
+  views.forEach(({ profile, specs, frames }, i) => {
+    const camera = cameraProfile(profile, i);
+    const description = camera.h + "° horizontal · " + (camera.mono ? "Monochrome" : "Color")
+      + " · " + (camera.readout ? "Rolling shutter" : "Global shutter");
+    if (specs.textContent !== description) specs.textContent = description;
+    draw(frames[0], camera, t, {});
+    draw(frames[1], camera, t, options);
+  });
+}
+
+const tracking = get("tracking");
+const trackingEnabled = location.protocol === "http:";
+let pendingDetections = 0;
+let nextSample = 0;
+let displayedSample = 0;
+let lastResult;
+let resultRate;
+
+function paintDetections(overlay, pose, detections) {
+  const { width, height } = overlay.canvas;
+  overlay.clearRect(0, 0, width, height);
+  overlay.strokeStyle = "#75ffbc";
+  overlay.lineWidth = 1.6;
+  overlay.font = "bold 11px system-ui";
+  overlay.fillStyle = "#75ffbc";
+  const details = detections.map(({ id, corners, position, rotation, error }) => {
+    overlay.beginPath();
+    corners.forEach(([x, y], index) => index ? overlay.lineTo(x, y) : overlay.moveTo(x, y));
+    overlay.closePath();
+    overlay.stroke();
+    overlay.fillText(String(id), corners[0][0], Math.max(11, corners[0][1] - 4));
+    if (!position) return "ID " + id + " · pose unavailable";
+    const numbers = (values) => values.map((n) => n.toFixed(2)).join(", ");
+    return "ID " + id + " · XYZ " + numbers(position) + " m · rvec " + numbers(rotation)
+      + " rad · " + error.toFixed(1) + " px RMS";
+  });
+  pose.textContent = details.join(" | ") || "No tag detected";
+}
+
+async function detect() {
+  if (pendingDetections >= 2 || document.hidden) return;
+  const sample = ++nextSample;
+  pendingDetections++;
+  try {
+    const metadata = [];
+    const samples = [];
+    views.forEach(({ profile, frames }, index) => {
+      const camera = cameraProfile(profile, index);
+      frames.forEach((frame, corrected) => {
+        const { width, height } = frame.canvas;
+        const rgba = frame.getImageData(0, 0, width, height).data;
+        const gray = new Uint8Array(width * height);
+        for (let pixel = 0, i = 0; pixel < gray.length; pixel++, i += 4) {
+          gray[pixel] = (77 * rgba[i] + 150 * rgba[i + 1] + 29 * rgba[i + 2]) >> 8;
+        }
+        const radial = corrected && get("lens").checked ? camera.lens.slice(0, 2) : [0, 0];
+        metadata.push([width, height, [camera.h, camera.v], radial]);
+        samples.push(gray);
+      });
+    });
+    const response = await fetch("/detect", {
+      method: "POST",
+      headers: { "X-Demo-Cameras": JSON.stringify(metadata) },
+      body: new Blob(samples, { type: "application/octet-stream" }),
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!response.ok) throw new Error("Camera detection request failed");
+    const detections = await response.json();
+    if (sample <= displayedSample) return;
+    displayedSample = sample;
+    views.forEach(({ overlays, poses }, view) => {
+      overlays.forEach((overlay, index) => {
+        paintDetections(overlay, poses[index], detections[2 * view + index]);
+      });
+    });
+    const now = performance.now();
+    if (lastResult !== undefined) {
+      const rate = 1000 / (now - lastResult);
+      resultRate = resultRate === undefined ? rate : resultRate * 0.9 + rate * 0.1;
+    }
+    lastResult = now;
+    tracking.textContent = "ArUco DICT_4X4_50 · 10 Hz target"
+      + (resultRate ? " · " + resultRate.toFixed(1) + " Hz measured" : "");
+  } catch {
+    if (sample <= displayedSample) return;
+    displayedSample = sample;
+    tracking.textContent = "ArUco tracking unavailable. Check the local demo server.";
+    views.forEach(({ overlays, poses }) => {
+      overlays.forEach((overlay, index) => {
+        paintDetections(overlay, poses[index], []);
+        poses[index].textContent = "Tracking unavailable";
+      });
+    });
+    lastResult = undefined;
+    resultRate = undefined;
+  } finally {
+    pendingDetections--;
+  }
+}
+
+function advanceCourse(now) {
+  const elapsed = now - lastFrame;
+  if (elapsed >= 1000 / 20) {
+    time.value = (Number(time.value) + Math.min(elapsed / 1000, 0.15)) % Number(time.max);
+    lastFrame = now;
+    render();
+  }
+}
+
+function tick(now) {
+  advanceCourse(now);
+  animationFrame = requestAnimationFrame(tick);
+}
+
+function setPlaying(value) {
+  if (playing === value) return;
+  playing = value;
+  play.textContent = playing ? "Pause" : "Play";
+  if (playing) {
+    lastFrame = performance.now();
+    if (!trackingEnabled) animationFrame = requestAnimationFrame(tick);
+  } else {
+    cancelAnimationFrame(animationFrame);
+  }
+}
+
+play.addEventListener("click", () => setPlaying(!playing));
+time.addEventListener("input", () => {
+  setPlaying(false);
+  render();
+});
+[...effects.map(get), piLens].forEach((control) => control.addEventListener("change", render));
+
+if (!draw) {
+  document.querySelectorAll(".controls input, .controls select, .controls button").forEach((control) => { control.disabled = true; });
+} else {
+  render();
+  if (trackingEnabled) {
+    views.forEach(({ poses }) => poses.forEach((pose) => { pose.hidden = false; }));
+    tracking.textContent = "Starting ArUco tracking…";
+    detect();
+    setInterval(() => {
+      if (document.hidden) return;
+      if (playing) advanceCourse(performance.now());
+      detect();
+    }, 100);
+  }
+  play.textContent = playing ? "Pause" : "Play";
+  if (playing) {
+    lastFrame = performance.now();
+    if (!trackingEnabled) animationFrame = requestAnimationFrame(tick);
+  }
+}
+</script>
+</body>
+</html>

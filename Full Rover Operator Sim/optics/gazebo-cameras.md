@@ -6,7 +6,7 @@ Create one profile per camera position. Record the exact camera and lens, video 
 | --- | --- |
 | Resolution, frame rate, and pixel format for the competition stream | `<image>` and `<update_rate>` |
 | Focal lengths, principal point, and skew from the calibration matrix `K` | `<camera><lens><intrinsics>` in pixels |
-| Five Brown distortion coefficients | `<camera><distortion>`. OpenCV `plumb_bob` stores them as `[k1, k2, p1, p2, k3]`. |
+| Raw lens distortion | Apply the fitted model in the [image processing stage](camera-fidelity.md#lens-distortion) when using Ogre2. |
 | Camera position and orientation from CAD | Sensor `<pose>` relative to the chassis or arm link. Use metres and radians. |
 | The image, calibration, and frame names used by ROS | Bridge the image and `CameraInfo` topics. Publish the matching optical transform in TF. |
 
@@ -35,10 +35,10 @@ These are example values for a 640 × 480 rectilinear camera. Replace them with 
 </sensor>
 ```
 
-If the feed is rectified, use the rectified projection and leave the rendered image free of raw lens distortion. For a raw `plumb_bob` feed, add the measured coefficients by name. For stereo, set both camera poses and check the baseline and each eye’s `P` matrix. Keep the image and `CameraInfo` in the same crop and resolution. A crop shifts `cx` and `cy` by its left and top offsets. Resizing scales the focal lengths and principal point with the image. Match the optical frame convention with the ROS transform. [SDFormat camera reference](https://sdformat.org/spec/1.10/sensor/) · [Gazebo Harmonic camera features](https://github.com/gazebosim/gz-harmonic/blob/main/highlights.md)
+If the feed is rectified, use the rectified projection and leave the rendered image free of raw lens distortion. For a raw feed on Ogre2, apply the calibrated image remap and publish its matching distortion model. Gazebo can report nonzero distortion coefficients even when Ogre2 skips the render pass. For stereo, set both camera poses and check the baseline and each eye’s `P` matrix. Keep the image and `CameraInfo` in the same crop and resolution. A crop shifts `cx` and `cy` by its left and top offsets. Resizing scales the focal lengths and principal point with the image. Match the optical frame convention with the ROS transform. [SDFormat camera reference](https://sdformat.org/spec/1.10/sensor/) · [Gazebo Harmonic camera features](https://github.com/gazebosim/gz-harmonic/blob/main/highlights.md)
 
 ## Check the operator feed
 
 Run `gz sdf -k` on the assembled SDF. Bridge the image and `CameraInfo`, then inspect the reported `K`, `D`, `P`, image dimensions, rate, and frame ID. Render a checkerboard at known poses and compare the corner locations across the image with the calibration projection. Finally open the competition layout and verify the crop, orientation, encoder, and buffering on the operator display.
 
-Exposure, rolling shutter, compression artifacts, and end-to-end delay require reference footage or measurements. Keep those settings marked as provisional until you can measure them on the real setup.
+Use the [camera fidelity guide](camera-fidelity.md) to plan exposure, rolling shutter, compression, and end-to-end delay tests.

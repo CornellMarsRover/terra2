@@ -42,17 +42,15 @@ during the second test to save Terra-Gazebo.png from the Gazebo overview camera.
 ## Laptop performance profile
 
 Run the same Gazebo physics, ROS 2 bridge and controls without opening a second
-3D viewer. Use the lighter arm display meshes in the browser; the original CAD,
-link and joint transforms, inertials, collisions, and shoulder limits are unchanged.
+3D viewer. Both viewers use the original CAD arm visuals; the old simplified arm meshes produced rendering artifacts.
 
 ```bash
-TERRA_GZ_VISUALS=lite bash "Full Rover Operator Sim/gazebo/run_controls.sh"
+bash "Full Rover Operator Sim/gazebo/run_controls.sh"
 ```
 
 Open http://127.0.0.1:4174/?ros=1&lite=1 in a browser on the same machine.
 The lighter browser mode reduces preview resolution, disables antialiasing and renders cameras only in the Cameras tab.
-For a native viewer, add `--gui`; omit `TERRA_GZ_VISUALS=lite` for original
-arm visual geometry, and omit `lite=1` from the URL for the full browser view.
+For a native viewer, add `--gui`. Omit `lite=1` from the URL for the full browser rendering profile.
 
 Gazebo joint feedback is capped at 100 Hz by default; the control loop remains
 40 Hz. Physics still defaults to a 1 ms step. To measure simulator pacing without

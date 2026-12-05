@@ -12,7 +12,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / "drives" / "rover_base_description"
 ARM = ROOT / "0596 arm" / "arm_0596_description"
-ARM_PREVIEWS = ROOT / "operator-station" / "meshes-preview"
 
 
 MODULES = ("front_left", "front_right", "rear_left", "rear_right")
@@ -100,7 +99,7 @@ def render_stl(src, out):
         mesh.write(struct.pack("<I", count))
 
 
-def compose(output: Path, dynamic=False, lite_visuals=False) -> None:
+def compose(output: Path, dynamic=False) -> None:
     if any(output.iterdir()):
         raise ValueError("Use an empty output directory")
     base = ET.parse(BASE / "rover_base.urdf").getroot()
@@ -137,11 +136,7 @@ def compose(output: Path, dynamic=False, lite_visuals=False) -> None:
             if src.suffix == ".obj":
                 render_stl(src, link)
             else:
-                # Only replace appearance: all link, joint and collision data still
-                # come from the original URDF. Full CAD remains available.
-                preview = ARM_PREVIEWS / src.name
-                use_preview = lite_visuals and prefix == "arm" and preview.is_file()
-                link.symlink_to(preview if use_preview else src)
+                link.symlink_to(src)
 
     for part in arm:
         base.append(part)
@@ -192,6 +187,5 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("output", type=Path)
     cli.add_argument("--dynamic", action="store_true")
-    cli.add_argument("--lite-visuals", action="store_true")
     args = cli.parse_args()
-    compose(args.output.resolve(strict=True), args.dynamic, args.lite_visuals)
+    compose(args.output.resolve(strict=True), args.dynamic)

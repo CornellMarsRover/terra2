@@ -9,9 +9,7 @@ export ROS_HOME=$(mktemp -d)
 work=$(mktemp -d)
 jobs=()
 trap 'for pid in "${jobs[@]}"; do kill -TERM -- "-$pid" 2>/dev/null || true; done; wait || true; rm -rf -- "$work" "$ROS_HOME"' EXIT
-model_opts=(--dynamic)
-if [[ "${TERRA_GZ_VISUALS:-}" == "lite" ]]; then model_opts+=(--lite-visuals); fi
-python3 "$here/compose_model.py" "$work" "${model_opts[@]}"
+python3 "$here/compose_model.py" "$work" --dynamic
 gz sdf --check "$work/terra_rover.sdf"
 world=empty.sdf
 render_opts=()

@@ -48,7 +48,6 @@ function makeBase(rover) {
 
 
 const files=import.meta.glob('../0596 arm/arm_0596_description/meshes/*.stl',{eager:true,query:'?url',import:'default'});
-const previews=import.meta.glob('./meshes-preview/*.stl',{eager:true,query:'?url',import:'default'});
 const V=(x,y,z)=>new T.Vector3(x,y,z);
 const xyz=(node,attr,defaultValue='0 0 0')=>(node?.getAttribute(attr)??defaultValue).trim().split(/\s+/).map(Number);
 const rot=(angles)=>new T.Quaternion().setFromEuler(new T.Euler(...angles,'ZYX'));
@@ -56,7 +55,7 @@ const core=new T.MeshStandardMaterial({color:0xb4bbc1,metalness:.18,roughness:.6
 const brass=new T.MeshStandardMaterial({color:0xf0ad61,metalness:.25,roughness:.54});
 function mesh(geometry,color){return new T.Mesh(geometry,new T.MeshStandardMaterial({color,roughness:.76}));}
 
-function makeArm(root,lite){
+function makeArm(root){
   const xml=new DOMParser().parseFromString(urdf,'text/xml');
   const chain=[],pivots=[],links=new Map([['base_link',root]]);
   let parent='base_link';
@@ -78,8 +77,7 @@ function makeArm(root,lite){
     for(const visual of link.querySelectorAll('visual')){
       const model=visual.querySelector('mesh'); if(!model)continue;
       const name=model.getAttribute('filename').split('/').pop();
-      const full=Object.entries(files).find(([key])=>key.endsWith('/'+name))?.[1];
-      const file=(lite?previews['./meshes-preview/'+name]:null)??full;
+      const file=Object.entries(files).find(([key])=>key.endsWith('/'+name))?.[1];
       if(!file){pending.push(Promise.reject(Error('Missing STL '+name)));continue;}
       pending.push(loader.loadAsync(file).then(g=>{
         const m=new T.Mesh(g,link.getAttribute('name')==='wrist_flange'?brass:core);
@@ -111,7 +109,7 @@ export function buildScene({lite=false}={}){
   armRoot.position.set(...roverGeometry.arm_mount);
   armRoot.rotation.z = roverGeometry.arm_mount_yaw;
   rover.add(armRoot);
-  const arm=makeArm(armRoot,lite);
+  const arm=makeArm(armRoot);
   const fingers=[-1,1].map(i=>{
     const m=mesh(new T.BoxGeometry(.085,.014,.022),0xd8a978);arm.tip.add(m);return [i,m];
   });

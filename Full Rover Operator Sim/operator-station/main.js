@@ -11,13 +11,15 @@ const rad=d=>d*Math.PI/180;
 const controller=createController(),keys=new Set();
 const state={x:0,y:0,heading:0,q:[0,-.35,.7,0,-.4,0],grip:.45,wheels:swerve(idle()).modules,limited:false};
 const sceneStatus=$('#scene-status');
-const remote=new URLSearchParams(location.search).get('ros')==='1';
+const params=new URLSearchParams(location.search);
+const remote=params.get('ros')==='1';
+const lite=params.get('lite')==='1';
 let rosCameras=false;
 const ros=remote ? rosClient(feedback=>{Object.assign(state,feedback);rosCameras=feedback.cameras===true;}) : null;
 if(remote) $('#sim-label').textContent='ROS SIM ONLY';
 const twin=$('#twin-canvas'), cams=new Map(), sliders=[];
 let scene;
-try {scene=buildScene();}catch(err){sceneStatus.textContent='WebGL unavailable: '+err.message;throw err;}
+try {scene=buildScene({lite});}catch(err){sceneStatus.textContent='WebGL unavailable: '+err.message;throw err;}
 scene.ready.then(()=>sceneStatus.textContent='DRV-0706 chassis and 0596 arm loaded').catch(err=>sceneStatus.textContent='Mesh load failed: '+err.message);
 for(const name of scene.feeds.keys()){
   const card=document.createElement('article');card.className='feed';
@@ -31,6 +33,7 @@ const wheelRows=['Front left','Front right','Rear left','Rear right'].map(name=>
   const number=document.createElement('span');row.append(number);$('#wheels').append(row);return number;
 });
 let view='drive',mode='drive',armView='ik',paused=false;
+if(lite) $('#feed-panel').hidden=true;
 const clear=()=>{keys.clear();controller.stop();ros?.clear();};
 function pickView(next){
   view=next;$('main').dataset.view=next;
@@ -153,7 +156,7 @@ function update(t){
   if(!document.hidden && t-(update.lastDraw??-Infinity)>=40){
     update.lastDraw=t;
     const preview=new Map();
-    if(view==='cameras'||view==='drive'){
+    if(view==='cameras'||(view==='drive'&&!lite)){
       const feeds=[...cams];
       update.camera=((update.camera??-1)+1)%feeds.length;
       preview.set(...feeds[update.camera]);

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Assert that local HTTP commands change measured Gazebo state."""
 import json
+import os
 from math import hypot
 from time import monotonic, sleep
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-URL = "http://127.0.0.1:4174"
+URL = "http://127.0.0.1:" + os.getenv("TERRA_GZ_PORT", "4174")
 sequence = 0
 
 

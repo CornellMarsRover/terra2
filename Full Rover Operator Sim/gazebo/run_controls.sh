@@ -3,13 +3,15 @@ set -eo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 source /opt/ros/jazzy/setup.bash
 unset ROS_LOCALHOST_ONLY ROS_STATIC_PEERS
-export GZ_PARTITION="terra-drive-$BASHPID" ROS_DOMAIN_ID=179
+export GZ_PARTITION="terra-drive-$BASHPID" ROS_DOMAIN_ID=${TERRA_GZ_DOMAIN:-179}
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 export ROS_HOME=$(mktemp -d)
 work=$(mktemp -d)
 jobs=()
 trap 'for pid in "${jobs[@]}"; do kill -TERM -- "-$pid" 2>/dev/null || true; done; wait || true; rm -rf -- "$work" "$ROS_HOME"' EXIT
-python3 "$here/compose_model.py" "$work" --dynamic
+model_opts=(--dynamic)
+if [[ "${TERRA_GZ_VISUALS:-}" == "lite" ]]; then model_opts+=(--lite-visuals); fi
+python3 "$here/compose_model.py" "$work" "${model_opts[@]}"
 gz sdf --check "$work/terra_rover.sdf"
 world=empty.sdf
 render_opts=()
@@ -43,11 +45,13 @@ if [[ "${1:-}" == "--gui" ]]; then
     setsid gz sim -g >"$work/gui.log" 2>&1 &
     jobs+=($!)
 fi
-setsid python3 "$here/operator_controls.py" &
+setsid python3 "$here/operator_controls.py" --port "${TERRA_GZ_PORT:-4174}" &
 jobs+=($!)
-echo "Gazebo operator station at http://127.0.0.1:4174/?ros=1"
+echo "Gazebo operator station at http://127.0.0.1:${TERRA_GZ_PORT:-4174}/?ros=1"
 if [[ "${1:-}" == "--steering-test" ]]; then
     python3 "$here/test_steering_live.py" "${@:2}"
+elif [[ "${1:-}" == "--benchmark" ]]; then
+    python3 "$here/benchmark_timing.py"
 elif [[ "${1:-}" == "--test" ]]; then
     result=0
     python3 "$here/test_controls_live.py" || result=$?

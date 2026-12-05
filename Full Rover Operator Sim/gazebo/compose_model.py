@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import os
 import struct
 import subprocess
 import xml.etree.ElementTree as ET
@@ -11,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / "drives" / "rover_base_description"
 ARM = ROOT / "0596 arm" / "arm_0596_description"
+ARM_PREVIEWS = ROOT / "operator-station" / "meshes-preview"
 
 
 MODULES = ("front_left", "front_right", "rear_left", "rear_right")
@@ -39,7 +41,7 @@ def add_control_systems(model):
         plugin(model, "JointController", "joint-controller",
                {"joint_name": key, "topic": f"/terra_gz/cmd/{key}"})
     plugin(model, "JointStatePublisher", "joint-state-publisher",
-           {"topic": "/terra_gz/joints"})
+           {"topic": "/terra_gz/joints", "update_rate": float(os.getenv("TERRA_GZ_JOINT_HZ", "100"))})
     plugin(model, "OdometryPublisher", "odometry-publisher",
            {"odom_topic": "/terra_gz/odom", "odom_frame": "sim_odom",
             "robot_base_frame": "sim_chassis", "odom_publish_frequency": 30})
@@ -98,7 +100,7 @@ def render_stl(src, out):
         mesh.write(struct.pack("<I", count))
 
 
-def compose(output: Path, dynamic=False) -> None:
+def compose(output: Path, dynamic=False, lite_visuals=False) -> None:
     if any(output.iterdir()):
         raise ValueError("Use an empty output directory")
     base = ET.parse(BASE / "rover_base.urdf").getroot()
@@ -135,7 +137,11 @@ def compose(output: Path, dynamic=False) -> None:
             if src.suffix == ".obj":
                 render_stl(src, link)
             else:
-                link.symlink_to(src)
+                # Only replace appearance: all link, joint and collision data still
+                # come from the original URDF. Full CAD remains available.
+                preview = ARM_PREVIEWS / src.name
+                use_preview = lite_visuals and prefix == "arm" and preview.is_file()
+                link.symlink_to(preview if use_preview else src)
 
     for part in arm:
         base.append(part)
@@ -186,5 +192,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("output", type=Path)
     cli.add_argument("--dynamic", action="store_true")
+    cli.add_argument("--lite-visuals", action="store_true")
     args = cli.parse_args()
-    compose(args.output.resolve(strict=True), args.dynamic)
+    compose(args.output.resolve(strict=True), args.dynamic, args.lite_visuals)

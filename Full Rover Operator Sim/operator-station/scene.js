@@ -48,6 +48,7 @@ function makeBase(rover) {
 
 
 const files=import.meta.glob('../0596 arm/arm_0596_description/meshes/*.stl',{eager:true,query:'?url',import:'default'});
+const previews=import.meta.glob('./meshes-preview/*.stl',{eager:true,query:'?url',import:'default'});
 const V=(x,y,z)=>new T.Vector3(x,y,z);
 const xyz=(node,attr,defaultValue='0 0 0')=>(node?.getAttribute(attr)??defaultValue).trim().split(/\s+/).map(Number);
 const rot=(angles)=>new T.Quaternion().setFromEuler(new T.Euler(...angles,'ZYX'));
@@ -55,7 +56,7 @@ const core=new T.MeshStandardMaterial({color:0xb4bbc1,metalness:.18,roughness:.6
 const brass=new T.MeshStandardMaterial({color:0xf0ad61,metalness:.25,roughness:.54});
 function mesh(geometry,color){return new T.Mesh(geometry,new T.MeshStandardMaterial({color,roughness:.76}));}
 
-function makeArm(root){
+function makeArm(root,lite){
   const xml=new DOMParser().parseFromString(urdf,'text/xml');
   const chain=[],pivots=[],links=new Map([['base_link',root]]);
   let parent='base_link';
@@ -77,7 +78,8 @@ function makeArm(root){
     for(const visual of link.querySelectorAll('visual')){
       const model=visual.querySelector('mesh'); if(!model)continue;
       const name=model.getAttribute('filename').split('/').pop();
-      const file=Object.entries(files).find(([key])=>key.endsWith('/'+name))?.[1];
+      const full=Object.entries(files).find(([key])=>key.endsWith('/'+name))?.[1];
+      const file=(lite?previews['./meshes-preview/'+name]:null)??full;
       if(!file){pending.push(Promise.reject(Error('Missing STL '+name)));continue;}
       pending.push(loader.loadAsync(file).then(g=>{
         const m=new T.Mesh(g,link.getAttribute('name')==='wrist_flange'?brass:core);
@@ -89,8 +91,8 @@ function makeArm(root){
   }
   return {chain,pivots,tip:links.get('wrist_flange'),ready:Promise.all(pending)};
 }
-export function buildScene(){
-  const renderer=new T.WebGLRenderer({antialias:true, powerPreference:'high-performance'});
+export function buildScene({lite=false}={}){
+  const renderer=new T.WebGLRenderer({antialias:!lite, powerPreference:'high-performance'});
   renderer.setPixelRatio(1);
   const scene=new T.Scene();scene.background=new T.Color(0x202a30);
   scene.fog=new T.FogExp2(0x202a30,.036);
@@ -109,7 +111,7 @@ export function buildScene(){
   armRoot.position.set(...roverGeometry.arm_mount);
   armRoot.rotation.z = roverGeometry.arm_mount_yaw;
   rover.add(armRoot);
-  const arm=makeArm(armRoot);
+  const arm=makeArm(armRoot,lite);
   const fingers=[-1,1].map(i=>{
     const m=mesh(new T.BoxGeometry(.085,.014,.022),0xd8a978);arm.tip.add(m);return [i,m];
   });
@@ -128,8 +130,11 @@ export function buildScene(){
   const chase=new T.PerspectiveCamera(42,1,.045,75);chase.up.set(0,0,1);
   let viewAngle=-2.0,viewTilt=.38,viewDistance=3.25;
   function renderCanvas(canvas,camera,size){
-    const width=size?.[0]??Math.max(1,Math.min(1400,Math.round(canvas.clientWidth)));
-    const height=size?.[1]??Math.max(1,Math.min(850,Math.round(canvas.clientHeight)));
+    const cap=lite?(camera===chase?[960,540]:[320,240]):[1400,850];
+    const cw=canvas.clientWidth,ch=canvas.clientHeight;
+    const scale=Math.min(1,cap[0]/Math.max(1,cw),cap[1]/Math.max(1,ch));
+    const width=size?.[0]??Math.max(1,Math.round(cw*scale));
+    const height=size?.[1]??Math.max(1,Math.round(ch*scale));
     if(width<5||height<5)return;
     if(renderer.domElement.width!==width||renderer.domElement.height!==height) renderer.setSize(width,height,false);
     camera.aspect=width/height; camera.updateProjectionMatrix();

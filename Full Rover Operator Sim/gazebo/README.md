@@ -38,3 +38,32 @@ Gazebo clock. The second test drives forward and sideways, verifies measured
 arm FK and an IK nudge, and checks that driving stops after input times out.
 Optionally set `TERRA_GZ_CAPTURE` to an empty writable output directory
 during the second test to save Terra-Gazebo.png from the Gazebo overview camera.
+
+## Laptop performance profile
+
+Run the same Gazebo physics, ROS 2 bridge and controls without opening a second
+3D viewer. Use the lighter arm display meshes in the browser; the original CAD,
+link and joint transforms, inertials, collisions, and shoulder limits are unchanged.
+
+```bash
+TERRA_GZ_VISUALS=lite bash "Full Rover Operator Sim/gazebo/run_controls.sh"
+```
+
+Open http://127.0.0.1:4174/?ros=1&lite=1 in a browser on the same machine.
+The lighter browser mode reduces preview resolution, disables antialiasing and renders cameras only in the Cameras tab.
+For a native viewer, add `--gui`; omit `TERRA_GZ_VISUALS=lite` for original
+arm visual geometry, and omit `lite=1` from the URL for the full browser view.
+
+Gazebo joint feedback is capped at 100 Hz by default; the control loop remains
+40 Hz. Physics still defaults to a 1 ms step. To measure simulator pacing without
+taking the live operator port, run:
+
+```bash
+TERRA_GZ_PORT=4184 TERRA_GZ_DOMAIN=180 bash "Full Rover Operator Sim/gazebo/run_controls.sh" --benchmark
+```
+
+Report overall simulated-time / wall-time as well as the fifth percentile of
+Gazebo's short-window real-time factor. Compare with
+`TERRA_GZ_JOINT_HZ=0` (one message per physics step). Run comparisons serially
+with the same background load. Keep native camera cost separate from operator
+preview cost when benchmarking cameras.

@@ -108,3 +108,32 @@ Set `TERRA_GZ_CAMERA_AA=off` to request zero multisample antialiasing rather
 than the SDF camera default of four samples. A useful comparison keeps the
 same camera pose and field of view, changes only one setting at a time, and
 reports matched CameraInfo, pacing, and signed drive displacement.
+
+### Dell results: one camera, December 4, 2026
+
+Short comparisons used the same arena, commands and physics. The separate
+live rover and viewer were not restarted.
+
+| Configuration | Delivered FPS | Real-time factor |
+| --- | ---: | ---: |
+| Camera off | n/a | 0.96 |
+| 640×480, Ogre2 / WSL D3D12, shadows on | 1.74 | 0.16 |
+| 640×480, Ogre2 / WSL D3D12, shadows off | 6.31 | 0.65 |
+| 640×480, legacy Ogre / WSL D3D12, shadows off | 9.98 | 0.93 |
+| 640×480, Ogre2 / EGL CPU, shadows off | 10.51 | 0.84 |
+| 640×480, Ogre2 / EGL CPU, shadows and AA off | 11.55 | 0.88 |
+| 320×240, Ogre2 / EGL CPU, shadows and AA off | 27.87 | 0.93 |
+
+The 320×240 row uses the original visible rover geometry, including the seven
+CAD arm meshes. Matching CameraInfo arrived for every one of its 454 frames.
+All eight short drive trials produced a measured response; the preliminary
+p95 command-to-received-image estimate was 124 ms. In a separate full run, the same profile held 27.73 fps (27.72 fps while driving), 0.924 real-time factor, and a 42.62 ms p95 inter-frame gap. All 20 driving starts moved the rover; all 20 optically timed pulses registered, at 94.86 ms median and 121.91 ms p95. Matching CameraInfo arrived for all 1,123 frames in the pacing window. This is measured to the raw subscriber, before display presentation, and is not a full mission or physical controller test. The tested D3D12
+runs logged a Gazebo crash during shutdown and are not the recommended profile.
+
+To reproduce the 320×240 profile, keeping the live operator session separate:
+
+```bash
+export TERRA_GZ_DOMAIN=180 TERRA_GZ_PORT=4184
+TERRA_GZ_CAMERA_RENDER=egl TERRA_GZ_CAMERA_SHADOWS=off TERRA_GZ_CAMERA_AA=off \
+  bash "Full Rover Operator Sim/gazebo/run_controls.sh" --front-camera-benchmark 320x240
+```

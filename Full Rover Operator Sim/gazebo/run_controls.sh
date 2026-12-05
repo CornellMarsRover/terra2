@@ -10,6 +10,10 @@ work=$(mktemp -d)
 jobs=()
 trap 'for pid in "${jobs[@]}"; do kill -TERM -- "-$pid" 2>/dev/null || true; done; wait || true; rm -rf -- "$work" "$ROS_HOME"' EXIT
 pilot=false
+if [[ "${1:-}" == "--mdrs-pilot" ]]; then
+    export TERRA_GZ_TERRAIN=mdrs
+    set -- --front-camera-pilot
+fi
 if [[ "${1:-}" == "--front-camera-pilot" ]]; then
     [[ "$ROS_DOMAIN_ID" == 181 ]] || { echo "Native pilot requires domain 181"; exit 2; }
     exec 9>"${XDG_RUNTIME_DIR:-$HOME}/terra-gazebo-pilot-181.lock"
@@ -68,7 +72,11 @@ for _ in $(seq 1 40); do
     sleep .25
 done
 if [[ -z $ready ]]; then cat "$work/gazebo.log"; exit 1; fi
-ros2 run ros_gz_sim create -world empty -name terra_rover -z .025 -file "$work/terra_rover.sdf"
+spawn=(-z .025)
+if [[ "${TERRA_GZ_TERRAIN:-}" == mdrs && -f "$work/mdrs-runtime.json" ]]; then
+    spawn+=(-Y 2.3)
+fi
+ros2 run ros_gz_sim create -world empty -name terra_rover "${spawn[@]}" -file "$work/terra_rover.sdf"
 names=(joint_{1..6} {front_left,front_right,rear_left,rear_right}_{steer,wheel}_joint)
 bridges=('/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock'
          '/terra_gz/joints@sensor_msgs/msg/JointState[gz.msgs.Model'
@@ -105,7 +113,9 @@ jobs+=($!)
 echo "Gazebo operator station at http://127.0.0.1:${TERRA_GZ_PORT:-4174}/?ros=1"
 if $camera_bench; then
     result=0
-    if [[ "${TERRA_GZ_DRIVE_ROUTE:-}" == 1 ]]; then
+    if [[ "${TERRA_GZ_TERRAIN:-}" == mdrs ]]; then
+        python3 "$here/test_mdrs_live.py" || result=$?
+    elif [[ "${TERRA_GZ_DRIVE_ROUTE:-}" == 1 ]]; then
         python3 "$here/benchmark_drive_route.py" || result=$?
     else
         python3 "$here/benchmark_front_camera.py" "$2" || result=$?

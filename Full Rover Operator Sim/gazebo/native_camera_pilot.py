@@ -52,7 +52,8 @@ class PilotWindow(QMainWindow):
         self.io=io
         self.keys=set()
         self.shown=-1.
-        self.setWindowTitle("Terra Rover | Gazebo Front Camera")
+        title = "Terra Rover | MDRS Front Camera" if os.getenv("TERRA_GZ_TERRAIN") == "mdrs" else "Terra Rover | Gazebo Front Camera"
+        self.setWindowTitle(title)
         self.resize(840,700)
         area=QWidget()
         area.setStyleSheet("background:#162029;color:#e6edf1;font-size:15px")

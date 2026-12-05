@@ -11,6 +11,10 @@ from make_world import world
 def configure(model_path, world_path, size):
     scene = ET.fromstring(world(None))
     arena = scene.find("world")
+    mdrs = os.getenv("TERRA_GZ_TERRAIN") == "mdrs"
+    if mdrs:
+        from mdrs_terrain import geometry
+        print("MDRS terrain:", geometry(arena, world_path.parent), flush=True)
     if os.getenv("TERRA_GZ_CAMERA_SHADOWS") == "off":
         arena.find("./scene/shadows").text = "false"
         for light in arena.findall("./light/cast_shadows"):
@@ -21,7 +25,8 @@ def configure(model_path, world_path, size):
       <link name="post"><visual name="green"><geometry><box><size>.05 .16 1.1</size>
       </box></geometry><material><ambient>0 1 0 1</ambient><diffuse>0 1 0 1</diffuse>
       <emissive>0 1 0 1</emissive></material></visual></link></model>""")
-    arena.append(target)
+    if not mdrs:
+        arena.append(target)
     if size != "off":
         width, height = map(int, size.split("x"))
         aa = 0 if os.getenv("TERRA_GZ_CAMERA_AA") == "off" else 4
@@ -31,6 +36,13 @@ def configure(model_path, world_path, size):
         arena.append(ET.fromstring('<plugin filename="gz-sim-sensors-system" '
                      f'name="gz::sim::systems::Sensors"><render_engine>{engine}</render_engine></plugin>'))
         model = ET.parse(model_path)
+        if mdrs:
+            for plugin in model.findall(".//plugin"):
+                if plugin.get("name", "").endswith("OdometryPublisher"):
+                    dims = plugin.find("dimensions")
+                    if dims is None:
+                        dims = ET.SubElement(plugin, "dimensions")
+                    dims.text = "3"
         # Diagnostic only: isolate raster/mesh cost without touching collisions.
         hide_rover = os.getenv("TERRA_GZ_CAMERA_HIDE_ROVER") == "1"
         if hide_rover:
@@ -51,9 +63,9 @@ def configure(model_path, world_path, size):
           <camera>{mask}<camera_info_topic>/camera_0/camera_info</camera_info_topic>
           <horizontal_fov>{hfov}</horizontal_fov><image><width>{width}</width>
           <height>{height}</height><format>R8G8B8</format><anti_aliasing>{aa}</anti_aliasing></image>
-          <clip><near>.035</near><far>65</far></clip></camera></sensor>"""))
+          <clip><near>.035</near><far>{600 if mdrs else 65}</far></clip></camera></sensor>"""))
         model.write(model_path, encoding="utf-8", xml_declaration=True)
-    if os.getenv("TERRA_GZ_DRIVE_ROUTE") == "1":
+    if not mdrs and os.getenv("TERRA_GZ_DRIVE_ROUTE") == "1":
         arena.append(ET.fromstring("""
           <model name="park_target"><static>true</static><pose>1.55 .85 .003 0 0 0</pose>
             <link name="mark"><visual name="goal"><geometry><box><size>.52 .52 .002</size></box></geometry>

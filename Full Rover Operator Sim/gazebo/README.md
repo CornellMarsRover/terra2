@@ -189,3 +189,42 @@ input. The existing 250 ms watchdog still stops stale commands. Aim for the
 orange square. Closing the window stops this isolated simulation, not another
 Gazebo session. The pilot is for camera-only keyboard driving; controller,
 arm and observer controls are not wired into this window.
+
+## MDRS survey-based terrain pilot
+
+The terrain is a 1.024 km square around the public Mars Desert Research Station
+area in Utah, in metres in UTM zone 12N. It uses a USGS 3DEP bare-earth elevation
+export and a matching USGS NAIP aerial image. The exact source extents and URLs
+are recorded in `terrain/mdrs/sources.json`. The elevation export preserves the
+approximately 2 m samples in the bundled data. The default Gazebo mesh uses
+approximately 4 m collision/render spacing near the training spawn, and 8 m
+farther away, with one continuous triangulation to avoid seams. There
+is no vertical exaggeration. Horizontal offsets and heights refer to the
+selected open-ground training spawn, not an organizer-provided start location.
+
+From the repository root in Ubuntu 24.04 WSL:
+
+```bash
+TERRA_GZ_DOMAIN=181 QT_QPA_PLATFORM=xcb \
+  bash "Full Rover Operator Sim/gazebo/run_controls.sh" --mdrs-pilot
+```
+
+Close any already-running native pilot before starting this one. The flat
+`--front-camera-pilot` remains available. Both use the original rover geometry,
+the first-person feed, and the same simulated steering controller. The modeled
+landforms and colors are based on public surveys; rock-scale obstacles,
+traction, buildings, seasonal changes, and the 2027 course are not surveyed or
+provided by this world. Use it for navigation practice, not for inferring the
+competition route or exact slopes below the sampling resolution.
+
+Run the independent 320×240 terrain smoke test without replacing the live pilot:
+
+```bash
+TERRA_GZ_DOMAIN=180 TERRA_GZ_PORT=4184 TERRA_GZ_TERRAIN=mdrs \
+  TERRA_GZ_CAMERA_RENDER=egl TERRA_GZ_CAMERA_AA=off \
+  bash "Full Rover Operator Sim/gazebo/run_controls.sh" --front-camera-benchmark 320x240
+```
+
+The Dell smoke test on the adaptive mesh measured 0.924 m forward, 35 degrees
+of pivot, and a stationary finish, with 25.52 FPS and 0.847 real-time factor.
+The view is the native simulated front camera, not a browser-rendered proxy.

@@ -3,6 +3,7 @@ set -eo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 source /opt/ros/jazzy/setup.bash
 unset ROS_LOCALHOST_ONLY ROS_STATIC_PEERS
+# Independent sessions reuse the same world and topic names without crossing streams.
 export GZ_PARTITION="terra-drive-$BASHPID" ROS_DOMAIN_ID=${TERRA_GZ_DOMAIN:-179}
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 export ROS_HOME=$(mktemp -d)
@@ -16,6 +17,7 @@ if [[ "${1:-}" == "--mdrs-pilot" ]]; then
 fi
 if [[ "${1:-}" == "--front-camera-pilot" ]]; then
     [[ "$ROS_DOMAIN_ID" == 181 ]] || { echo "Native pilot requires domain 181"; exit 2; }
+    # The ROS pilot domain is fixed, so only one keyboard pilot may own it.
     exec 9>"${XDG_RUNTIME_DIR:-$HOME}/terra-gazebo-pilot-181.lock"
     flock -n 9 || { echo "Native camera pilot is already running"; exit 2; }
     unset ROS_DISCOVERY_SERVER TERRA_GZ_CAPTURE TERRA_GZ_CAMERA_HIDE_ROVER
@@ -78,6 +80,7 @@ if [[ "${TERRA_GZ_TERRAIN:-}" == mdrs && -f "$work/mdrs-runtime.json" ]]; then
 fi
 ros2 run ros_gz_sim create -world empty -name terra_rover "${spawn[@]}" -file "$work/terra_rover.sdf"
 names=(joint_{1..6} {front_left,front_right,rear_left,rear_right}_{steer,wheel}_joint)
+# Gazebo supplies feedback; ROS publishes joint setpoints in the opposite direction.
 bridges=('/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock'
          '/terra_gz/joints@sensor_msgs/msg/JointState[gz.msgs.Model'
          '/terra_gz/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry')
@@ -101,6 +104,8 @@ if [[ "${1:-}" == "--gui" ]]; then
     jobs+=($!)
 fi
 if $pilot; then
+    # A manually opened spectator needs the same partition, not a new simulation.
+    printf 'Optional spectator: export GZ_PARTITION=%s\n' "$GZ_PARTITION"
     setsid python3 "$here/operator_controls.py" --pilot &
     jobs+=($!)
     setsid python3 "$here/native_camera_pilot.py" &

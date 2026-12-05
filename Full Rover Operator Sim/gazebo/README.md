@@ -1,4 +1,6 @@
-# Gazebo Harmonic operator preview
+# Gazebo Harmonic rover simulator
+
+For camera-only driving on surveyed terrain, start with the [MDRS pilot](#mdrs-survey-based-terrain-pilot). For a second view, attach the [third-person spectator](#optional-third-person-spectator) to that same run.
 
 This runs the CAD-derived DRV-0706 chassis and 0596 arm with ROS 2 Jazzy and
 Gazebo Harmonic. The browser station uses actual Gazebo odometry and joint
@@ -173,6 +175,10 @@ completed runs. The observer should stay disabled during practice for now.
 
 ### Native front-camera pilot
 
+On Ubuntu 24.04 with the ROS 2 Jazzy apt repository configured, install
+`ros-jazzy-ros-gz` and `python3-pyqt5`. The MDRS mode also needs
+`python3-numpy` and `python3-scipy`. WSL needs WSLg for the native windows.
+
 Launch the isolated pilot only once on the Dell. It uses PyQt5 in Ubuntu,
 native ROS 2 velocity input, Gazebo's actual 320×240 front feed, and the
 existing swerve controller. No browser or build of the web UI is required.
@@ -190,17 +196,44 @@ orange square. Closing the window stops this isolated simulation, not another
 Gazebo session. The pilot is for camera-only keyboard driving; controller,
 arm and observer controls are not wired into this window.
 
+### Optional third-person spectator
+
+Start either native pilot first. Once the rover has spawned, copy the launcher's
+`GZ_PARTITION` line into a second Ubuntu terminal. In that terminal run:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+# Paste the printed export GZ_PARTITION=... line here.
+gz sim -g
+```
+
+This opens a viewport on the **same** rover and terrain, not another physics
+server or the benchmark's extra camera sensor. In the Gazebo entity tree,
+select `terra_rover` and use **Move To** to center it, or run this in another
+terminal with the same ROS setup and partition:
+
+```bash
+gz service -s /gui/move_to --reqtype gz.msgs.StringMsg --reptype gz.msgs.Boolean --timeout 5000 --req 'data: "terra_rover"'
+```
+
+Focus the Terra Rover window to drive; the Gazebo viewport is for the observer.
+Close just the viewport if it slows the pilot. The native viewer's performance
+is separate from the fixed observer sensor numbers above.
+
 ## MDRS survey-based terrain pilot
 
 The terrain is a 1.024 km square around the public Mars Desert Research Station
 area in Utah, in metres in UTM zone 12N. It uses a USGS 3DEP bare-earth elevation
-export and a matching USGS NAIP aerial image. The exact source extents and URLs
+export and a matching USDA NAIP aerial image served by USGS. The exact source extents and URLs
 are recorded in `terrain/mdrs/sources.json`. The elevation export preserves the
 approximately 2 m samples in the bundled data. The default Gazebo mesh uses
 approximately 4 m collision/render spacing near the training spawn, and 8 m
 farther away, with one continuous triangulation to avoid seams. There
 is no vertical exaggeration. Horizontal offsets and heights refer to the
 selected open-ground training spawn, not an organizer-provided start location.
+Data credit: [USGS 3DEP elevation](https://www.usgs.gov/3d-elevation-program)
+and [USDA NAIP imagery](https://www.fsa.usda.gov/Internet/FSA_Notice/ap_26.pdf),
+delivered through The National Map.
 
 From the repository root in Ubuntu 24.04 WSL:
 

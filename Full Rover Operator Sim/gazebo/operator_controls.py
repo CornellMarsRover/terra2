@@ -51,6 +51,7 @@ class Controls(Node):
         if not all(map(math.isfinite, values)):
             return
         self.pilot_seq += 1
+        # Use the browser command validator and watchdog without starting its HTTP server.
         self.gateway.accept(dict(client="native-pilot-local", seq=self.pilot_seq,
                                  mode="drive" if any(values) else "stop",
                                  motion=dict(zip(("x", "y", "w"), values)), events=[]))
@@ -103,6 +104,7 @@ class Controls(Node):
                 self.sim.modules, STEER_JOINTS, WHEEL_JOINTS, RADII, strict=True):
             a = self.joints[steer]
             error = math.remainder(m["angle"] - a, math.tau)
+            # Taper wheel speed while the measured steering catches up.
             speed = (m["speed"] / radius) * max(0., math.cos(error))**3
             self.send(steer, a + error)
             self.send(roll, speed)

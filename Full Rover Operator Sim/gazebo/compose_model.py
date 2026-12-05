@@ -140,6 +140,7 @@ def compose(output: Path, dynamic=False) -> None:
 
     for part in arm:
         base.append(part)
+    # CAD zero is not vertical: +13.38 degrees is the center of the +/-90-degree travel.
     shoulder = base.find("./joint[@name='joint_2']")
     shoulder.set("type", "revolute")
     ET.SubElement(shoulder, "limit", lower=str(math.radians(-76.62)),

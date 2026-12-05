@@ -26,6 +26,7 @@ def geometry(arena, output):
     samples = sorted({(r,c) for r in range(0,513,4) for c in range(0,513,4)} |
                      {(int(r),int(c)) for r in fine_r for c in fine_c})
     rows,cols = np.asarray(samples,dtype=int).T
+    # Raster rows increase south; world +Y points north from the training spawn.
     x,y = (cols-col)*dx,(row-rows)*dy
     xy = np.column_stack((x,y))
     zz = z[rows,cols].astype(float)-float(z[row,col])
@@ -42,6 +43,7 @@ def geometry(arena, output):
         f.write("mtllib mdrs-ground.mtl\no mdrs_ground\nusemtl surveyed_ground\n")
         for i, (r,c) in enumerate(samples):
             f.write(f"v {x[i]:.6f} {y[i]:.6f} {zz[i]:.5f}\n")
+        # Sample orthophoto pixel centers and flip raster rows to OBJ V coordinates.
         for r,c in samples:
             f.write(f"vt {(c+.5)/z.shape[1]:.8f} {1.-(r+.5)/z.shape[0]:.8f}\n")
         for i in range(len(samples)):
@@ -55,8 +57,9 @@ def geometry(arena, output):
     ground = ET.SubElement(arena,"model",name="mdrs_ground")
     ET.SubElement(ground,"static").text = "true"
     link = ET.SubElement(ground,"link",name="surveyed_surface")
+    # Keep the tire-contact surface and the camera-visible surface coincident.
     for kind in ("collision","visual"):
-        item = ET.SubElement(link,kind,name="ground")
+        item = ET.SubElement(link,kind,name=f"ground_{kind}")
         mesh = ET.SubElement(ET.SubElement(item,"geometry"),"mesh")
         ET.SubElement(mesh,"uri").text = str(obj.resolve())
     arena.find("./scene/ambient").text = ".65 .66 .68 1"

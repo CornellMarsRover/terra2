@@ -1,9 +1,11 @@
 # Full Rover Operator Sim
 
-Start here for full-rover simulation work. Each subsystem has its own folder for models, meshes, and notes. Put the combined rover scene here when it is ready.
+Start here for full-rover simulation work. Each subsystem has its own folder for models, meshes, and notes. The combined rover runs in Gazebo Harmonic with ROS 2 Jazzy.
 
 | Work area | What belongs here |
 | --- | --- |
+| [Gazebo simulator](gazebo/README.md) | Native camera pilot, optional spectator, controls, and live tests |
+| [Browser operator station](operator-station/README.md) | DualShock, IK/FK, and browser preview |
 | [0596 arm](<0596 arm/README.md>) | 0596 arm description, meshes, joints, and actuators |
 | [0415 arm](<0415 arm/README.md>) | 0415 arm description, meshes, joints, and actuators |
 | [Drives](drives/README.md) | Chassis, wheels, steering, and drive actuators |

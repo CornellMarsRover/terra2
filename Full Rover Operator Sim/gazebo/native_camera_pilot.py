@@ -29,6 +29,7 @@ class PilotIO:
     def image(self, msg):
         if msg.encoding.lower() != "rgb8" or (msg.width, msg.height) != (320,240):
             return
+        # Copy the pixels before handing the frame from the ROS worker to Qt.
         q = QImage(bytes(msg.data), msg.width, msg.height, msg.step, QImage.Format_RGB888).copy()
         with self.lock:
             self.frame, self.stamp = q, monotonic()
@@ -108,6 +109,7 @@ class PilotWindow(QMainWindow):
     def tick(self):
         with self.io.lock:
             frame, stamp, speed=self.io.frame,self.io.stamp,self.io.speed
+        # A frozen camera must not leave the rover driving blind.
         fresh=monotonic()-stamp < .4
         active=self.isActiveWindow() and fresh
         if frame is not None and stamp!=self.shown:

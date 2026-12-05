@@ -65,3 +65,46 @@ Gazebo's short-window real-time factor. Compare with
 `TERRA_GZ_JOINT_HZ=0` (one message per physics step). Run comparisons serially
 with the same background load. Keep native camera cost separate from operator
 preview cost when benchmarking cameras.
+
+
+## One-camera latency benchmark on the Dell
+
+In Ubuntu-24.04 WSL, start from this checkout's root. Run the conditions one at a time.
+
+```bash
+export TERRA_GZ_DOMAIN=180 TERRA_GZ_PORT=4184
+unset TERRA_GZ_CAPTURE
+for condition in off 640x480 320x240; do
+  bash "Full Rover Operator Sim/gazebo/run_controls.sh" --front-camera-benchmark "$condition" || break
+done
+```
+
+The benchmark runs the normal controller, joints, physics and operator HTTP gateway in a fresh Gazebo partition for each condition. All conditions include the same static green landmark. Camera conditions attach a 30 Hz OGRE2 RGB sensor to the simulated chassis at the estimated browser front-camera pose. The bridge delivers raw RGB and pinhole CameraInfo on the two camera_0 topics. The launcher prints OGRE's selected renderer from the test server's private log. Leave the GUI, browser view, observer, and other camera feeds closed for the benchmark instance.
+
+The probe requests the normal operator page and drives through its HTTP input endpoint. It aligns the wheels, then alternates twenty lateral starts separated by stops. It records ROS clock progress against monotonic wall time and image-callback arrival intervals in the same process. A separate set of twenty latency trials waits for three stable landmark frames during the preceding stop. Each drive pulse commands the landmark toward the image center and uses the same HTTP command and drive safeguards. The probe compares its horizontal pixel position with the stationary median. It requires two consecutive frames past the idle jitter and a one-pixel threshold at 640 width (a half pixel at 320). Latency ends at the first qualifying raw image callback. The reported metric includes HTTP input, the controller and its steering safeguards, physics, camera scheduling and rendering, readback, bridge and local ROS delivery. It excludes gamepad polling, video encoding and decoding, compositor and monitor scanout. A missed motion detection has no latency value and must be reported separately.
+
+### WSL rendering comparisons
+
+The benchmark defaults to OGRE2 headless EGL. On the Dell this path reported
+`llvmpipe`, Mesa's CPU renderer. For the display-backed WSLg test, select
+`TERRA_GZ_CAMERA_RENDER=wsl-d3d12`. This uses the Intel GPU only for the test
+server and does not open a 3D viewer. Check the renderer line in the output;
+GPU selection alone is not a performance pass.
+
+```bash
+export TERRA_GZ_DOMAIN=180 TERRA_GZ_PORT=4184
+TERRA_GZ_CAMERA_RENDER=wsl-d3d12 TERRA_GZ_CAMERA_SHADOWS=off \
+  bash "Full Rover Operator Sim/gazebo/run_controls.sh" --front-camera-benchmark 640x480
+```
+
+For a short screen, add `TERRA_GZ_CAMERA_QUICK=1` (eight driving starts, skips
+the twenty-trial latency measure). `TERRA_GZ_CAMERA_HIDE_ROVER=1` masks the
+rover's own visuals from the camera only, for profiling; do not use it for
+realism claims. `TERRA_GZ_CAMERA_ENGINE=ogre` selects the installed legacy
+render engine for a comparison with the display-backed path. The settings
+apply only under `--front-camera-benchmark`; they do not modify the live sim.
+
+Set `TERRA_GZ_CAMERA_AA=off` to request zero multisample antialiasing rather
+than the SDF camera default of four samples. A useful comparison keeps the
+same camera pose and field of view, changes only one setting at a time, and
+reports matched CameraInfo, pacing, and signed drive displacement.

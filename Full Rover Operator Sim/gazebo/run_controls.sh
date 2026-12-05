@@ -9,8 +9,19 @@ export ROS_HOME=$(mktemp -d)
 work=$(mktemp -d)
 jobs=()
 trap 'for pid in "${jobs[@]}"; do kill -TERM -- "-$pid" 2>/dev/null || true; done; wait || true; rm -rf -- "$work" "$ROS_HOME"' EXIT
+camera_bench=false
+if [[ "${1:-}" == "--front-camera-benchmark" ]]; then
+    camera_bench=true
+    ulimit -c 0 # Driver experiments must not generate large core dump files.
+    case "${2:-}" in off|640x480|320x240) ;; *) echo "Expected off, 640x480 or 320x240"; exit 2;; esac
+    if [[ "${TERRA_GZ_PORT:-}" != 4184 || "$ROS_DOMAIN_ID" != 180 || -n "${TERRA_GZ_CAPTURE:-}" ]]; then
+        echo "Use domain 180 and port 4184, with observer capture unset"; exit 2
+    fi
+    python3 -c 'import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",4184)); s.close()'
+    unset ROS_DISCOVERY_SERVER
+fi
 python3 "$here/compose_model.py" "$work" --dynamic
-gz sdf --check "$work/terra_rover.sdf"
+
 world=empty.sdf
 render_opts=()
 if [[ -n "${TERRA_GZ_CAPTURE:-}" ]]; then
@@ -18,7 +29,27 @@ if [[ -n "${TERRA_GZ_CAPTURE:-}" ]]; then
     python3 "$here/make_world.py" "$world" --capture "$TERRA_GZ_CAPTURE"
     render_opts=(--headless-rendering)
 fi
-setsid gz sim -s -r -v 3 "${render_opts[@]}" "$world" >"$work/gazebo.log" 2>&1 &
+server_env=()
+if $camera_bench; then
+    world="$work/benchmark.sdf"
+    python3 "$here/front_camera_world.py" "$work/terra_rover.sdf" "$world" "$2"
+    mkdir -p "$work/server-home"
+    server_env=(env HOME="$work/server-home" GZ_HOMEDIR="$work/server-home")
+    if [[ "$2" != off ]]; then
+        case "${TERRA_GZ_CAMERA_RENDER:-egl}" in
+            egl) render_opts=(--headless-rendering) ;;
+            wsl-d3d12)
+                [[ -n "${DISPLAY:-}" && -c /dev/dxg && -r /usr/lib/wsl/lib/libd3d12.so ]] ||
+                    { echo "WSL GPU or X display unavailable"; exit 2; }
+                server_env+=(GALLIUM_DRIVER=d3d12 MESA_D3D12_DEFAULT_ADAPTER_NAME=Intel
+                             LD_LIBRARY_PATH="/usr/lib/wsl/lib:${LD_LIBRARY_PATH:-}")
+                ;;
+            *) echo "Expected TERRA_GZ_CAMERA_RENDER=egl or wsl-d3d12"; exit 2 ;;
+        esac
+    fi
+fi
+gz sdf --check "$work/terra_rover.sdf"
+setsid "${server_env[@]}" gz sim -s -r -v 3 "${render_opts[@]}" "$world" >"$work/gazebo.log" 2>&1 &
 jobs+=($!)
 ready=
 for _ in $(seq 1 40); do
@@ -37,6 +68,10 @@ done
 if [[ -n "${TERRA_GZ_CAPTURE:-}" ]]; then
     bridges+=('/terra_gz/preview@sensor_msgs/msg/Image[gz.msgs.Image')
 fi
+if $camera_bench && [[ "$2" != off ]]; then
+    bridges+=('/camera_0/image_raw@sensor_msgs/msg/Image[gz.msgs.Image'
+              '/camera_0/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo')
+fi
 setsid ros2 run ros_gz_bridge parameter_bridge "${bridges[@]}" >"$work/bridge.log" 2>&1 &
 jobs+=($!)
 if [[ "${1:-}" == "--gui" ]]; then
@@ -46,7 +81,15 @@ fi
 setsid python3 "$here/operator_controls.py" --port "${TERRA_GZ_PORT:-4174}" &
 jobs+=($!)
 echo "Gazebo operator station at http://127.0.0.1:${TERRA_GZ_PORT:-4174}/?ros=1"
-if [[ "${1:-}" == "--steering-test" ]]; then
+if $camera_bench; then
+    result=0
+    python3 "$here/benchmark_front_camera.py" "$2" || result=$?
+    if [[ "$2" != off ]]; then
+        find "$work/server-home" -iname '*ogre*.log' -exec grep -Ei 'GL_RENDERER|GL_VENDOR|GL_VERSION|EGL.*(device|version)|RenderSystem Name' {} + || true
+    fi
+    if [[ $result != 0 ]]; then tail -n 45 "$work"/{gazebo,bridge}.log; fi
+    exit "$result"
+elif [[ "${1:-}" == "--steering-test" ]]; then
     python3 "$here/test_steering_live.py" "${@:2}"
 elif [[ "${1:-}" == "--benchmark" ]]; then
     python3 "$here/benchmark_timing.py"

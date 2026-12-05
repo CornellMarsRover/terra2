@@ -9,6 +9,17 @@ export ROS_HOME=$(mktemp -d)
 work=$(mktemp -d)
 jobs=()
 trap 'for pid in "${jobs[@]}"; do kill -TERM -- "-$pid" 2>/dev/null || true; done; wait || true; rm -rf -- "$work" "$ROS_HOME"' EXIT
+pilot=false
+if [[ "${1:-}" == "--front-camera-pilot" ]]; then
+    [[ "$ROS_DOMAIN_ID" == 181 ]] || { echo "Native pilot requires domain 181"; exit 2; }
+    exec 9>"${XDG_RUNTIME_DIR:-$HOME}/terra-gazebo-pilot-181.lock"
+    flock -n 9 || { echo "Native camera pilot is already running"; exit 2; }
+    unset ROS_DISCOVERY_SERVER TERRA_GZ_CAPTURE TERRA_GZ_CAMERA_HIDE_ROVER
+    export TERRA_GZ_DRIVE_ROUTE=1 TERRA_GZ_ROUTE_OBSERVER=0
+    export TERRA_GZ_CAMERA_RENDER=egl TERRA_GZ_CAMERA_ENGINE=ogre2 TERRA_GZ_CAMERA_SHADOWS=off TERRA_GZ_CAMERA_AA=off
+    pilot=true
+    set -- --front-camera-pilot 320x240
+fi
 camera_bench=false
 if [[ "${1:-}" == "--front-camera-benchmark" ]]; then
     camera_bench=true
@@ -30,7 +41,7 @@ if [[ -n "${TERRA_GZ_CAPTURE:-}" ]]; then
     render_opts=(--headless-rendering)
 fi
 server_env=()
-if $camera_bench; then
+if $camera_bench || $pilot; then
     world="$work/benchmark.sdf"
     python3 "$here/front_camera_world.py" "$work/terra_rover.sdf" "$world" "$2"
     mkdir -p "$work/server-home"
@@ -68,9 +79,12 @@ done
 if [[ -n "${TERRA_GZ_CAPTURE:-}" ]]; then
     bridges+=('/terra_gz/preview@sensor_msgs/msg/Image[gz.msgs.Image')
 fi
-if $camera_bench && [[ "$2" != off ]]; then
+if { $camera_bench || $pilot; } && [[ "$2" != off ]]; then
     bridges+=('/camera_0/image_raw@sensor_msgs/msg/Image[gz.msgs.Image'
               '/camera_0/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo')
+    if [[ "${TERRA_GZ_DRIVE_ROUTE:-}" == 1 && "${TERRA_GZ_ROUTE_OBSERVER:-}" == 1 ]]; then
+        bridges+=('/terra_gz/observer/image@sensor_msgs/msg/Image[gz.msgs.Image')
+    fi
 fi
 setsid ros2 run ros_gz_bridge parameter_bridge "${bridges[@]}" >"$work/bridge.log" 2>&1 &
 jobs+=($!)
@@ -78,12 +92,24 @@ if [[ "${1:-}" == "--gui" ]]; then
     setsid gz sim -g >"$work/gui.log" 2>&1 &
     jobs+=($!)
 fi
+if $pilot; then
+    setsid python3 "$here/operator_controls.py" --pilot &
+    jobs+=($!)
+    setsid python3 "$here/native_camera_pilot.py" &
+    jobs+=($!)
+    wait -n "${jobs[@]}"
+    exit $?
+fi
 setsid python3 "$here/operator_controls.py" --port "${TERRA_GZ_PORT:-4174}" &
 jobs+=($!)
 echo "Gazebo operator station at http://127.0.0.1:${TERRA_GZ_PORT:-4174}/?ros=1"
 if $camera_bench; then
     result=0
-    python3 "$here/benchmark_front_camera.py" "$2" || result=$?
+    if [[ "${TERRA_GZ_DRIVE_ROUTE:-}" == 1 ]]; then
+        python3 "$here/benchmark_drive_route.py" || result=$?
+    else
+        python3 "$here/benchmark_front_camera.py" "$2" || result=$?
+    fi
     if [[ "$2" != off ]]; then
         find "$work/server-home" -iname '*ogre*.log' -exec grep -Ei 'GL_RENDERER|GL_VENDOR|GL_VERSION|EGL.*(device|version)|RenderSystem Name' {} + || true
     fi

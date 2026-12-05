@@ -9,6 +9,7 @@ from threading import Thread
 from time import monotonic
 
 import rclpy
+from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.impl.implementation_singleton import rclpy_implementation
@@ -24,7 +25,7 @@ from model import Sim, RADII
 
 
 class Controls(Node):
-    def __init__(self, gateway):
+    def __init__(self, gateway, pilot=False):
         super().__init__("terra_gazebo_controls")
         self.gateway = gateway
         self.sim = Sim()  # target generation; never authoritative for position or velocity
@@ -41,6 +42,18 @@ class Controls(Node):
         self.create_subscription(Odometry, "/terra_gz/odom", self.read_odom,
                                  qos_profile_sensor_data)
         self.create_timer(.025, self.tick)
+        self.pilot_seq = 0
+        if pilot:
+            self.create_subscription(Twist, "/terra_gz/pilot_input", self.pilot, qos_profile_sensor_data)
+
+    def pilot(self, msg):
+        values = (msg.linear.x, msg.linear.y, msg.angular.z)
+        if not all(map(math.isfinite, values)):
+            return
+        self.pilot_seq += 1
+        self.gateway.accept(dict(client="native-pilot-local", seq=self.pilot_seq,
+                                 mode="drive" if any(values) else "stop",
+                                 motion=dict(zip(("x", "y", "w"), values)), events=[]))
 
     def read_joints(self, msg):
         p = dict(zip(msg.name, msg.position))
@@ -117,15 +130,19 @@ class Controls(Node):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=4174)
+    parser.add_argument("--pilot", action="store_true")
     args = parser.parse_args()
+    if args.pilot and os.environ.get("ROS_DOMAIN_ID") != "181":
+        raise SystemExit("Native pilot requires isolated ROS domain 181.")
     if os.environ.get("ROS_AUTOMATIC_DISCOVERY_RANGE") != "LOCALHOST":
         raise SystemExit("Run via the isolated Gazebo launcher.")
     gateway = Gateway({})
-    server = make_server(gateway, args.port)
-    rpc = Thread(target=server.serve_forever, daemon=True)
-    rpc.start()
+    server = None
+    if not args.pilot:
+        server = make_server(gateway, args.port)
+        Thread(target=server.serve_forever, daemon=True).start()
     rclpy.init()
-    node = Controls(gateway)
+    node = Controls(gateway, pilot=args.pilot)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
@@ -135,8 +152,9 @@ def main():
             raise
     finally:
         node.destroy_node()
-        server.shutdown()
-        server.server_close()
+        if server is not None:
+            server.shutdown()
+            server.server_close()
         if rclpy.ok():
             rclpy.shutdown()
 

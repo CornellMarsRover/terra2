@@ -137,3 +137,55 @@ export TERRA_GZ_DOMAIN=180 TERRA_GZ_PORT=4184
 TERRA_GZ_CAMERA_RENDER=egl TERRA_GZ_CAMERA_SHADOWS=off TERRA_GZ_CAMERA_AA=off \
   bash "Full Rover Operator Sim/gazebo/run_controls.sh" --front-camera-benchmark 320x240
 ```
+
+### Moving-rover route with front-only and observer feeds
+
+Run the same route serially with the fixed observer camera disabled, then enabled,
+then disabled again to bracket background-load drift. The front feed requests
+30 Hz at 320×240; the optional static third-person sensor requests 8 Hz at
+320×240. Both render inside the same simulation, with no native 3D viewport.
+
+```bash
+export TERRA_GZ_DOMAIN=180 TERRA_GZ_PORT=4184 TERRA_GZ_DRIVE_ROUTE=1
+export TERRA_GZ_CAMERA_RENDER=egl TERRA_GZ_CAMERA_SHADOWS=off TERRA_GZ_CAMERA_AA=off
+for observer in 0 1 0; do
+  TERRA_GZ_ROUTE_OBSERVER="$observer" \
+    bash "Full Rover Operator Sim/gazebo/run_controls.sh" --front-camera-benchmark 320x240
+done
+```
+
+The automation sends forward, reverse, both strafes, a pivot, and a moving turn
+through the existing command gateway and checks body-frame displacement and yaw
+from Gazebo odometry. It then uses odometry to park automatically on a virtual
+target and verifies position and near-zero speed. The probe reports driving-only
+front FPS, route FPS and p95 frame gaps, matched CameraInfo, observer FPS, and
+progress of simulation time versus wall time. The six maneuver starts are also
+checked for a sustained image change at the ROS subscriber; these are small-sample
+latency estimates, not screen measurements or a human camera-only course.
+
+In the first comparison, front-only delivery averaged **27.37 FPS while
+driving** at 0.919 real time. With the observer camera enabled, front delivery
+fell to **11.40 FPS while driving**, the observer delivered 3.06 FPS, and
+simulation speed fell to 0.383. The left strafe fell short of its distance
+threshold with the observer on, so the run stopped before the repeat
+front-only trial. The rover parked within 0.11 m and was stationary in both
+completed runs. The observer should stay disabled during practice for now.
+
+### Native front-camera pilot
+
+Launch the isolated pilot only once on the Dell. It uses PyQt5 in Ubuntu,
+native ROS 2 velocity input, Gazebo's actual 320×240 front feed, and the
+existing swerve controller. No browser or build of the web UI is required.
+Keep the Gazebo viewport and observer off for this configuration.
+
+```bash
+TERRA_GZ_DOMAIN=181 QT_QPA_PLATFORM=xcb \
+  bash "Full Rover Operator Sim/gazebo/run_controls.sh" --front-camera-pilot
+```
+
+Click the Terra Rover window. Use W/S to move, A/D to strafe, Q/E to
+rotate, and Space to stop. Losing focus or losing fresh frames clears held
+input. The existing 250 ms watchdog still stops stale commands. Aim for the
+orange square. Closing the window stops this isolated simulation, not another
+Gazebo session. The pilot is for camera-only keyboard driving; controller,
+arm and observer controls are not wired into this window.

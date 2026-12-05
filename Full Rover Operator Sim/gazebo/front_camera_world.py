@@ -53,6 +53,23 @@ def configure(model_path, world_path, size):
           <height>{height}</height><format>R8G8B8</format><anti_aliasing>{aa}</anti_aliasing></image>
           <clip><near>.035</near><far>65</far></clip></camera></sensor>"""))
         model.write(model_path, encoding="utf-8", xml_declaration=True)
+    if os.getenv("TERRA_GZ_DRIVE_ROUTE") == "1":
+        arena.append(ET.fromstring("""
+          <model name="park_target"><static>true</static><pose>1.55 .85 .003 0 0 0</pose>
+            <link name="mark"><visual name="goal"><geometry><box><size>.52 .52 .002</size></box></geometry>
+            <material><ambient>.8 .48 0 1</ambient><diffuse>.8 .48 0 1</diffuse></material>
+            </visual></link>
+          </model>"""))
+        if os.getenv("TERRA_GZ_ROUTE_OBSERVER") == "1":
+            arena.append(ET.fromstring("""
+              <model name="route_observer"><static>true</static><pose>3 -3 2.6 0 .48 2.23</pose>
+                <link name="mount"><sensor name="observer" type="camera">
+                <always_on>true</always_on><update_rate>8</update_rate><topic>/terra_gz/observer/image</topic>
+                <camera><horizontal_fov>1.15</horizontal_fov><image><width>320</width><height>240</height>
+                <format>R8G8B8</format><anti_aliasing>0</anti_aliasing></image>
+                <clip><near>.08</near><far>30</far></clip></camera>
+                </sensor></link>
+              </model>"""))
     ET.ElementTree(scene).write(world_path, encoding="utf-8", xml_declaration=True)
 
 

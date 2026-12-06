@@ -19,8 +19,8 @@ Terra contains all the code that is part of a ROS codebase and implements the br
 ### Arm Inverse Kinematics: [cmr_arm_simulator](./src/cmr_arm_simulator/)
 - **Description:** Contains the ROS2 MoveIt configs and basic launch files to implement IK for the rover's arm.
 
-### Arm PS5 Controller Control: [moveit_servo](./src/cmr_arm_simulator/)
-- **Description:** Initializes the IK algorithm, takes controller data from `cmr_controller_remote`, and outputs arm joint positions/velocities to `cmr_rovernet`.
+### Arm Position IK: [moveit_servo](./src/moveit_servo/)
+- **Description:** CMR's own IK (no longer upstream MoveIt Servo). Moves the arm tip to points sent on `/ik_target` through `armnet`. Try it without hardware: `ros2 launch moveit_servo servo_example.launch.py`, then `ros2 run moveit_servo test_ik --square 0.05`.
 
 ### Fabric Nodes: [cmr_fabric](./src/cmr_fabric/)
 - **Description:** Custom nodes with better fault handling and configuration management.

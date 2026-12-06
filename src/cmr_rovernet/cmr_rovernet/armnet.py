@@ -156,7 +156,7 @@ class JSInputSubscriber(Node):
     
     def translate_to_electrical(self, positions, velocities):
         output_pos = [-self.convert_angle_to_custom_range(positions[0], 100), 
-                      -self.convert_angle_to_custom_range(positions[1], 100), 
+                      -self.convert_angle_to_custom_range(positions[1], 120), 
                       -self.convert_angle_to_custom_range(positions[2], 100), 
                       self.convert_angle_to_custom_range(positions[3], 50), 
                       self.convert_angle_to_custom_range(positions[4], 50), 
@@ -177,7 +177,7 @@ class JSInputSubscriber(Node):
         if joint_name == "base_joint":
             return -self.convert_angle_to_custom_range(position, 100)
         if joint_name == "shoulder_joint":
-            return -self.convert_angle_to_custom_range(position, 100)
+            return -self.convert_angle_to_custom_range(position, 120)
         if joint_name == "elbow_joint":
             return -self.convert_angle_to_custom_range(position, 100)
         if joint_name == "wrist_rotate":
@@ -189,7 +189,9 @@ class JSInputSubscriber(Node):
         raise ValueError(f"Unknown arm joint: {joint_name}")
 
     def motor_rotation_to_joint_angle(self, joint_name, position):
-        if joint_name in ("base_joint", "shoulder_joint", "elbow_joint"):
+        if joint_name == "shoulder_joint":
+            return position * 2.0 * 3.141592653589793 / 120.0
+        if joint_name in ("base_joint", "elbow_joint"):
             return position * 2.0 * 3.141592653589793 / 100.0
         return -position * 2.0 * 3.141592653589793 / 50.0
 

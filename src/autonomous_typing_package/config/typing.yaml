@@ -1,0 +1,21 @@
+/**:
+  ros__parameters:
+    # Offsets are from the tool tip in meters: [right, down, forward], looking
+    # along the tool. A sensor mounted behind the tip has a negative last number.
+    camera_offset: [0.0, 0.0, 0.0]    # MEASURE: to the camera lens
+
+    tag_spacing: [0.36, 0.13]         # MEASURE: tag center to center [across, down]
+    marker_size: 0.02                 # black square side; 2 cm in the URC 2027 rules
+    key_height: 0.0                   # MEASURE: how far key tops stick out past the tags
+
+    # From camera_calibration.npz (640x480), without its distortion terms.
+    camera_matrix: [518.08, 0.0, 345.59, 0.0, 524.63, 259.48, 0.0, 0.0, 1.0]
+    distortion: [0.0, 0.0, 0.0, 0.0, 0.0]
+
+    view_distance: 0.15               # camera to tag when measuring depth
+    hover_distance: 0.05              # tool to tag plane before pressing
+    press_travel: 0.004               # how far to push a key down
+    center_tolerance: 0.002
+    depth_tolerance: 0.004            # allowed difference between the three tags
+    min_start_clearance: 0.15
+    min_clearance: 0.03

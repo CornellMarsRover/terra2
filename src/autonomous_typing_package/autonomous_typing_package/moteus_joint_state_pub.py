@@ -45,7 +45,9 @@ def make_query_resolution():
 
 
 def motor_rev_to_joint_rad(joint_name, motor_position):
-    if joint_name in ("base_joint", "shoulder_joint", "elbow_joint"):
+    if joint_name == "shoulder_joint":
+        return motor_position * 2.0 * math.pi / 120.0
+    if joint_name in ("base_joint", "elbow_joint"):
         return motor_position * 2.0 * math.pi / 100.0
     return -motor_position * 2.0 * math.pi / 50.0
 

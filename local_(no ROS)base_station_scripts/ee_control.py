@@ -71,6 +71,11 @@ def parse_args():
         help="Zero-based DualSense index to use if no path/serial is provided.",
     )
     parser.add_argument(
+        "--udp-ip",
+        default=UDP_IP,
+        help="Where to send controller data. Use 127.0.0.1 if ROS runs on this computer.",
+    )
+    parser.add_argument(
         "--list-controllers",
         action="store_true",
         help="List detected DualSense HID devices and exit.",
@@ -192,8 +197,8 @@ def main():
             byte_data = bytearray(data_list)
             
             # Send data over UDP
-            client_socket.sendto(byte_data, (UDP_IP, UDP_PORT))
-            client_socket2.sendto(byte_data, (UDP_IP, 5040))
+            client_socket.sendto(byte_data, (args.udp_ip, UDP_PORT))
+            client_socket2.sendto(byte_data, (args.udp_ip, 5040))
             
             # Set touchpad color
             ds.light.setColorI(15, 0, 90)

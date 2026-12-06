@@ -1,0 +1,28 @@
+servo_node:
+  ros__parameters:
+    # Geometry in meters, using the numbers written on the arm photo:
+    #   6 base (motor 9), 5 shoulder (10), 3 elbow (11),
+    #   4 forearm roll (12), 2 wrist tilt (13), 1 tool roll (14)
+    # The inch measurements are treated as distances along the arm and the
+    # millimeter ones as sideways offsets; as straight-line distances they
+    # contradict each other (4-5 + 5-6 is shorter than 4-6).
+    shoulder_height: 0.0508     # (4-6) - (4-5)
+    upper_arm: 0.4064           # 5 to 3: (4-5) + (2-4) - (2-3)
+    forearm: 0.381              # 2-3
+    # Sideways offsets, + is right. Signs are from the photo and URDF: CHECK.
+    shoulder_side: 0.038025     # 5-6
+    elbow_side: 0.05602         # 3-4
+    wrist_side: -0.0691         # 1-2
+    # MEASURE: from the height of point 2 to the end of the tool, arm straight up.
+    # At 0.0 the "tip" is the center of the top gearbox (point 1).
+    tool_length: 0.0
+
+    # Allowed joint range in degrees, motors 9 to 14. Zero is the arm straight up.
+    # Chosen around the taught typing poses, NOT measured hard stops.
+    lower_limits_deg: [-60.0, -75.0, -135.0, -170.0, -100.0, -170.0]
+    upper_limits_deg: [60.0, 15.0, -20.0, 170.0, 100.0, 170.0]
+
+    linear_speed: 0.03              # average tip speed, m/s
+    max_joint_speed_deg: 8.0        # peak joint speed, deg/s
+    max_tracking_error_deg: 8.0     # stop if a joint falls this far behind
+    goal_tolerance: 0.003           # meters

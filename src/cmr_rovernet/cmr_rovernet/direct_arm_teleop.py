@@ -1,8 +1,12 @@
 """Direct joystick velocity control for arm moteus controllers 9 through 14.
 
-This node intentionally bypasses MoveIt Servo and Cartesian inverse kinematics.
 Each stick axis controls exactly one moteus controller, matching the supplied
 standalone pygame program.
+
+This node also publishes /joint_states and follows the IK commands that
+moveit_servo sends on /main_arm_controller/joint_trajectory, so it can stay
+running, and keep holding the arm, during autonomous motion. Moving a stick
+always takes over from the IK. Do not run armnet at the same time.
 """
 
 import json
@@ -14,9 +18,10 @@ import moteus
 import rclpy
 import toml
 from rclpy.node import Node
-from sensor_msgs.msg import Joy
-from std_msgs.msg import Float64MultiArray
+from sensor_msgs.msg import JointState, Joy
+from std_msgs.msg import Bool, Float64MultiArray
 from std_srvs.srv import Trigger
+from trajectory_msgs.msg import JointTrajectory
 
 from cmr_rovernet.rovernet_utils import (
     cycle_moteus_sync,
@@ -33,6 +38,21 @@ JOINT_MOTOR_IDS = {
     "wrist_twist": 13,
     "wrist_rotate_two": 14,
 }
+
+# Motor revolutions per joint revolution. Negative: the motor turns the other way.
+JOINT_GEAR_RATIOS = {
+    "base_joint": 100.0,
+    "shoulder_joint": 120.0,
+    "elbow_joint": 100.0,
+    "wrist_rotate": -50.0,
+    "wrist_twist": -50.0,
+    "wrist_rotate_two": -50.0,
+}
+FEEDBACK_EVERY_N_CYCLES = 5  # 10 Hz
+MAX_FEEDBACK_FAILURES = 5
+IK_TIMEOUT_SEC = 0.25
+MANUAL_LOCKOUT_SEC = 0.5
+MAX_IK_STEP_RAD = math.radians(10.0)
 
 # (DualSense axis index, joint name, invert axis)
 JOYSTICK_AXES = (
@@ -112,6 +132,23 @@ class DirectArmTeleop(Node):
         self.replay_index = -1
         self.replay_deadline = 0.0
         self.position_hold_target = None
+        self.ik_target = None
+        self.ik_time = 0.0
+        self.manual_time = -math.inf
+        self.joint_positions = None
+        self.joint_positions_time = 0.0
+        self.cycle_count = 0
+        self.feedback_failures = 0
+        self.query = False
+
+        self.joint_state_publisher = self.create_publisher(JointState, "/joint_states", 10)
+        self.override_publisher = self.create_publisher(Bool, "/arm/manual_override", 10)
+        self.ik_subscription = self.create_subscription(
+            JointTrajectory,
+            "/main_arm_controller/joint_trajectory",
+            self.ik_callback,
+            10,
+        )
 
         joy_topic = str(self.get_parameter("joy_topic").value)
         self.joy_subscription = self.create_subscription(Joy, joy_topic, self.joy_callback, 10)
@@ -199,10 +236,45 @@ class DirectArmTeleop(Node):
         self.velocities["wrist_rotate_two"] = 0.0
         self.last_joy_time = time.monotonic()
 
+        if any(abs(velocity) > 1e-6 for velocity in self.velocities.values()):
+            self.manual_time = time.monotonic()
+            self.ik_target = None
+            self.override_publisher.publish(Bool(data=True))
+
         if self.position_hold_target is not None and not self.replay_targets:
             if any(abs(self.velocities[name]) > 1e-6 for name in JOINT_MOTOR_IDS):
                 self.position_hold_target = None
                 self.get_logger().info("Joystick input released replay position hold")
+
+    def ik_callback(self, message: JointTrajectory):
+        now = time.monotonic()
+        if self.replay_targets or now - self.manual_time < MANUAL_LOCKOUT_SEC:
+            return
+        if not message.points or len(message.points[0].positions) != len(message.joint_names):
+            return
+        target = dict(zip(message.joint_names, message.points[0].positions))
+        if set(target) != set(JOINT_MOTOR_IDS) or not all(map(math.isfinite, target.values())):
+            self.get_logger().error("Ignoring malformed IK command", throttle_duration_sec=1.0)
+            return
+        if self.joint_positions is None or now - self.joint_positions_time > 0.5:
+            self.get_logger().error(
+                "Ignoring IK command: no motor feedback", throttle_duration_sec=1.0
+            )
+            return
+        for name, angle in target.items():
+            if abs(angle - self.joint_positions[name]) > MAX_IK_STEP_RAD:
+                self.ik_target = None
+                self.get_logger().error(
+                    f"Ignoring IK command: {name} would jump", throttle_duration_sec=1.0
+                )
+                return
+        # Do not return to an older hold position once the IK finishes.
+        self.position_hold_target = None
+        self.ik_target = {
+            JOINT_MOTOR_IDS[name]: angle * JOINT_GEAR_RATIOS[name] / (2.0 * math.pi)
+            for name, angle in target.items()
+        }
+        self.ik_time = now
 
     def direct_position_callback(self, message: Float64MultiArray):
         if len(message.data) != 3:
@@ -234,13 +306,20 @@ class DirectArmTeleop(Node):
 
     def control_cycle(self):
         self.advance_replay_if_ready()
+        self.cycle_count += 1
+        self.query = (
+            self.cycle_count % FEEDBACK_EVERY_N_CYCLES == 0
+            and self.feedback_failures < MAX_FEEDBACK_FAILURES
+        )
+        if self.ik_target is not None and time.monotonic() - self.ik_time > IK_TIMEOUT_SEC:
+            self.ik_target = None  # IK went quiet; zero velocity holds the arm
 
-        if self.replay_targets or self.position_hold_target is not None:
-            target = (
-                self.replay_targets[self.replay_index]
-                if self.replay_targets
-                else self.position_hold_target
-            )
+        if self.replay_targets:
+            target = self.replay_targets[self.replay_index]
+        else:
+            target = self.ik_target or self.position_hold_target
+
+        if target is not None:
             commands = [
                 self.controllers[joint_name].make_position(
                     position=target[motor_id] if motor_id in target else math.nan,
@@ -249,7 +328,7 @@ class DirectArmTeleop(Node):
                     accel_limit=self.accel_limit,
                     maximum_torque=self.maximum_torque,
                     watchdog_timeout=self.joy_timeout,
-                    query=False,
+                    query=self.query,
                 )
                 for joint_name, motor_id in JOINT_MOTOR_IDS.items()
             ]
@@ -257,12 +336,53 @@ class DirectArmTeleop(Node):
             commands = self.make_velocity_commands()
 
         try:
-            cycle_moteus_sync(self.transport, commands, timeout_s=1.0)
+            # A motor that does not answer must not block joystick control.
+            results = cycle_moteus_sync(
+                self.transport, commands, timeout_s=0.1 if self.query else 1.0
+            )
+            if self.query:
+                self.publish_joint_states(results)
         except Exception as exc:
+            if self.query:
+                self.count_feedback_failure()
             self.get_logger().error(
                 f"CAN command cycle failed: {type(exc).__name__}: {exc}",
                 throttle_duration_sec=1.0,
             )
+
+    def count_feedback_failure(self):
+        self.feedback_failures += 1
+        if self.feedback_failures == MAX_FEEDBACK_FAILURES:
+            self.get_logger().error(
+                "Motor feedback keeps failing, so it is now off. The joystick still works; "
+                "the IK will not until this node is restarted."
+            )
+
+    def publish_joint_states(self, results):
+        values = {r.id: r.values for r in results or [] if r is not None}
+        message = JointState()
+        message.header.stamp = self.get_clock().now().to_msg()
+        for name, motor_id in JOINT_MOTOR_IDS.items():
+            reply = values.get(motor_id, {})
+            position = reply.get(moteus.Register.POSITION)
+            fault = reply.get(moteus.Register.FAULT, 0)
+            if position is None or not math.isfinite(position):
+                self.count_feedback_failure()
+                self.get_logger().error(
+                    f"No position from motor {motor_id}", throttle_duration_sec=1.0
+                )
+                return
+            if fault:
+                self.get_logger().error(
+                    f"Motor {motor_id} fault {fault}", throttle_duration_sec=1.0
+                )
+                return
+            message.name.append(name)
+            message.position.append(position * 2.0 * math.pi / JOINT_GEAR_RATIOS[name])
+        self.feedback_failures = 0
+        self.joint_positions = dict(zip(message.name, message.position))
+        self.joint_positions_time = time.monotonic()
+        self.joint_state_publisher.publish(message)
 
     def make_velocity_commands(self):
         if self.last_joy_time is None or time.monotonic() - self.last_joy_time > self.joy_timeout:
@@ -278,7 +398,7 @@ class DirectArmTeleop(Node):
                 accel_limit=self.accel_limit,
                 maximum_torque=self.maximum_torque,
                 watchdog_timeout=self.joy_timeout,
-                query=False,
+                query=self.query,
             )
             for joint_name in JOINT_MOTOR_IDS
         ]

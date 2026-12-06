@@ -260,7 +260,11 @@ def cycle_moteus_sync(transport, commands, timeout_s: float = 0.25):
         raise RuntimeError("Moteus loop not initialized. Call init_moteus_loop() first!")
 
     future = asyncio.run_coroutine_threadsafe(transport.cycle(commands), _moteus_loop)
-    return future.result(timeout=timeout_s)
+    try:
+        return future.result(timeout=timeout_s)
+    except BaseException:
+        future.cancel()  # otherwise it keeps the transport busy
+        raise
 
 
 def send_moteus_command_sync(

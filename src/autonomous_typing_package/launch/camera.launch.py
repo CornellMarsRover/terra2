@@ -15,7 +15,13 @@ def generate_launch_description():
     config = os.path.join(get_package_share_directory(package), "config", "typing.yaml")
     return LaunchDescription(
         [
-            DeclareLaunchArgument("camera", default_value="/dev/video0"),
+            DeclareLaunchArgument(
+                "camera",
+                default_value=(
+                    "/dev/v4l/by-id/"
+                    "usb-Arducam_Technology_Co.__Ltd._Arducam_8mp_SN0001-video-index0"
+                ),
+            ),
             DeclareLaunchArgument(
                 "window", default_value="false", description="show the feed on this screen"
             ),

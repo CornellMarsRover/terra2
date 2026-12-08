@@ -83,7 +83,7 @@ class WristCamera(Node):
                     ok, frame = capture.read()
                     misses = 0 if ok else misses + 1
                     if ok:
-                        self.process(frame)
+                        self.process(frame, rotate=True)
             capture.release()
             if rclpy.ok():
                 self.get_logger().error(
@@ -92,7 +92,7 @@ class WristCamera(Node):
                 )
                 time.sleep(1.0)
 
-    def process(self, frame):
+    def process(self, frame, rotate=False):
         if frame.shape[:2] != (HEIGHT, WIDTH):
             self.get_logger().error(
                 f"Camera gives {frame.shape[1]}x{frame.shape[0]}, but the calibration is "
@@ -101,7 +101,18 @@ class WristCamera(Node):
             )
             return
         stamp = self.get_clock().now().to_msg()
+        # Detect in the original image so the camera calibration still applies.
         tags = self.detector.detect(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
+        camera_matrix = self.detector.camera_matrix
+        if rotate:
+            frame = cv2.rotate(frame, cv2.ROTATE_180)
+            image_corner = np.array([WIDTH - 1, HEIGHT - 1])
+            tags = [
+                (number, position * [-1, -1, 1], image_corner - corners)
+                for number, position, corners in tags
+            ]
+            camera_matrix = camera_matrix.copy()
+            camera_matrix[:2, 2] = image_corner - camera_matrix[:2, 2]
         message = PoseArray()
         message.header.stamp = stamp
         message.header.frame_id = "wrist_camera"
@@ -113,7 +124,7 @@ class WristCamera(Node):
 
         if not self.window and self.debug_pub.get_subscription_count() == 0:
             return
-        annotate(frame, tags, self.detector.camera_matrix)
+        annotate(frame, tags, camera_matrix)
         debug = Image(height=HEIGHT, width=WIDTH, encoding="bgr8", step=WIDTH * 3)
         debug.header = message.header
         debug.data = frame.tobytes()

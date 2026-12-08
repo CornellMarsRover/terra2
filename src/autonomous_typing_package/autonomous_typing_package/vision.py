@@ -64,10 +64,23 @@ def annotate(image, tags, camera_matrix, note=""):
         for line, text in enumerate(
             (f"ID {number}  depth {depth:.1f} cm", f"right {right:+.1f}  down {down:+.1f} cm")
         ):
-            at = (min(int(x) + 5, image.shape[1] - 210), int(y) + 18 * line)
+            at = (
+                min(int(x) + 5, image.shape[1] - 210),
+                min(max(int(y), 18), image.shape[0] - 24) + 18 * line,
+            )
+            cv2.putText(image, text, at, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3, cv2.LINE_AA)
             cv2.putText(image, text, at, cv2.FONT_HERSHEY_SIMPLEX, 0.5, yellow, 1, cv2.LINE_AA)
-    label = f"{len(tags)} tag(s)  {note}"
-    cv2.putText(image, label, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, green, 2, cv2.LINE_AA)
+    if tags:
+        number, position, _ = min(
+            tags, key=lambda tag: np.hypot(*tag[1][:2]) / tag[1][2]
+        )
+        label = f"Tag {number} near aim | Camera depth {position[2] * 100:.1f} cm"
+    else:
+        label = "No ArUco tag detected"
+    cv2.putText(image, label, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 5, cv2.LINE_AA)
+    cv2.putText(image, label, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.65, yellow, 2, cv2.LINE_AA)
+    if note:
+        cv2.putText(image, note, (10, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.5, green, 2, cv2.LINE_AA)
     return image
 
 

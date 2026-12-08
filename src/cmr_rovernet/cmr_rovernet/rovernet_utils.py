@@ -1,6 +1,7 @@
 import struct
 from toml import load
-from os import path
+from pathlib import Path
+from ament_index_python.packages import get_package_share_directory
 import time
 import math
 import logging
@@ -400,27 +401,8 @@ def parse_toml(toml_name):
     Helper function to parse a toml file from the "config" directory given a [toml_name]
     """
     
-    folder_path = "/home/cmr/terra2/src/cmr_rovernet/config"
-    toml_file_path = path.join(folder_path, f"{toml_name}.toml")
-    
-    try:
-        with open(toml_file_path, 'r') as file:
-            toml_data = load(file)
-        # Your code to work with the parsed data goes here
-        return toml_data
-        
-    except Exception as e:
-        print(f"An unexpected error occurred: {e}")
-
-drives_net_table = parse_toml("drivesnet")
-drives_net_node = drives_net_table['node']
-CONTROLLER_MAX_SPEED = 2.5
-MOTOR_MAX_SPEED = drives_net_node['motor_max_speed']
-GRADUAL_INCREASE_RATE = drives_net_node['gradual_increase_rate']
-BASE_DYNAMIC_RATIO = drives_net_node['base_dynamic_ratio']
-MAX_ACCELERATION = drives_net_node['acceleration_limit']
-MAX_TORQUE = drives_net_node['torque_limit']
-MAX_FEED_FORWARD_TORQUE = drives_net_node['feed_forward_torque_limit']
+    config_dir = Path(get_package_share_directory("cmr_rovernet")) / "config"
+    return load(str(config_dir / f"{toml_name}.toml"))
 
 def set_speed(speed, serial_port): 
     """
@@ -434,10 +416,13 @@ def set_speed(speed, serial_port):
     self.baud_rate = 115200
     self.serial_port = serial.Serial(self.port, self.baud_rate, timeout=1)
     """
-    back_right =  byte_command_converter(DRIVES, BACK_RIGHT, None, -speed, MAX_TORQUE, None,  MAX_ACCELERATION, 0, None)
-    front_right = byte_command_converter(DRIVES, FRONT_RIGHT, None, -speed, MAX_TORQUE, None, MAX_ACCELERATION, 0, None)
-    front_left =  byte_command_converter(DRIVES, FRONT_LEFT, None, speed, MAX_TORQUE, None,   MAX_ACCELERATION, 0, None)
-    back_left =   byte_command_converter(DRIVES, BACK_LEFT, None, speed, MAX_TORQUE, None,    MAX_ACCELERATION, 0, None)
+    limits = parse_toml("drivesnet")["node"]
+    torque = limits["torque_limit"]
+    acceleration = limits["acceleration_limit"]
+    back_right = byte_command_converter(DRIVES, BACK_RIGHT, None, -speed, torque, None, acceleration, 0, None)
+    front_right = byte_command_converter(DRIVES, FRONT_RIGHT, None, -speed, torque, None, acceleration, 0, None)
+    front_left = byte_command_converter(DRIVES, FRONT_LEFT, None, speed, torque, None, acceleration, 0, None)
+    back_left = byte_command_converter(DRIVES, BACK_LEFT, None, speed, torque, None, acceleration, 0, None)
     send_number(serial_port, back_right)
     send_number(serial_port, front_right)
     send_number(serial_port, front_left)

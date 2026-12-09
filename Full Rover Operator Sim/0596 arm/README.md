@@ -1,24 +1,41 @@
 # 0596 arm
 
-Start with the [0596 URDF](arm_0596_description/urdf/arm_0596.urdf), its [STL meshes](arm_0596_description/meshes/), and the [upstream IK instructions](UPSTREAM-README.md).
+The standalone simulator runs the six-joint 0596 CAD assembly on Windows or Linux with Python 3.10+ and desktop OpenGL. It opens one window for joint control, Cartesian jogs, and a tool pose readout in the arm base frame.
 
-Imported from [Oaizer/arm0596-ik at `c265cc3`](https://github.com/Oaizer/arm0596-ik/tree/c265cc3bc47402f827bbbee152fe3c355f7c61a5). The URDF describes six joints and the visual geometry through the wrist flange. It still needs collision geometry, inertias, and actuator definitions for a physics simulation. See the [description package notes](arm_0596_description/README.md) for the CAD export details.
+From the repository root:
 
-## Open the arm with its meshes
+```sh
+cd "Full Rover Operator Sim/0596 arm"
+python -m pip install -r arm-sim-requirements.txt
+python arm_sim.py
+```
 
-With Pixi installed, run this from the Terra root in Windows PowerShell:
+- Drag a joint slider for FK. Home restores the exported CAD pose. The J2 readout is relative to vertical, so J2 reads about −13.4° at CAD home.
+- Use the arrows for base-frame X/Y and Page Up or Page Down for Z. Hold Shift to jog by 1 mm instead of 5 mm. In position mode, J4 and J6 stay fixed during Cartesian jogs.
+- Press Tab to cycle through position jog, translation with tool attitude held, and rotation about the base-frame X/Y/Z axes with the tool position held. Rotation jogs are 2° or 0.25° with Shift. If a jog fails to converge within tolerance, the displayed joints stay at the last accepted state.
+- Right-drag to orbit and scroll to zoom. The red, green, and blue axes denote X, Y, and Z. The yellow cross shows the requested point.
+
+The tool frame defaults to the URDF wrist flange. To supply a measured flange-to-tool transform, pass `--tcp X Y Z` in metres and `--tcp-rpy ROLL PITCH YAW` in degrees. The simulator applies the URDF rotation convention, with roll about X, pitch about Y, and yaw about Z.
+
+The simulator reads the [0596 URDF](arm_0596_description/urdf/arm_0596.urdf) and draws the seven original STL meshes. It uploads the mesh buffers once and redraws on input and window events. Use `--skeleton` for a joint-axis view without loading CAD. The model is kinematic. The ±90° shoulder cap is a simulation setting, and the other limits follow the URDF. Hardware signs, flange datum, and any tool transform still need measurement. The simulator does not model contacts, inertia, motor dynamics, or backlash.
+
+```sh
+python -m unittest test_arm_sim
+python arm_sim.py --render-benchmark 240
+```
+
+The render benchmark drives moving CAD views at the default 1100×660 resolution and reports elapsed time to the first frame, uncapped average FPS, and p95 frame time.
+
+## ROS and RViz reference
+
+The [0596 description](arm_0596_description/README.md) and [upstream IK demo](UPSTREAM-README.md) were imported from [Oaizer/arm0596-ik at `c265cc3`](https://github.com/Oaizer/arm0596-ik/tree/c265cc3bc47402f827bbbee152fe3c355f7c61a5). To run the ROS demo on Windows, install Pixi and run this from the arm folder in PowerShell:
 
 ```powershell
-Set-Location -LiteralPath 'Full Rover Operator Sim/0596 arm'
 pixi install
 $env:ROS_DOMAIN_ID = '59'
 $env:ROS_AUTOMATIC_DISCOVERY_RANGE = 'LOCALHOST'
 pixi run ros2 launch ./launch/arm_ik.launch.py
 ```
-
-<img src="arm-0596-rviz.png" alt="The red 0596 arm assembled from its STL meshes in RViz" width="360">
-
-## Build the ROS description package
 
 To build the ROS description package from the Terra root:
 

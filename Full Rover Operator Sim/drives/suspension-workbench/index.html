@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terra suspension geometry</title>
+<style>
+:root{color-scheme:dark;--bg:#111614;--card:#191f1c;--line:#35413a;--ink:#edf3ec;--muted:#a8b7ad;--accent:#bfe78f}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Arial,sans-serif}
+main{max-width:1450px;margin:auto;padding:28px clamp(14px,4vw,56px) 26px}
+header{display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:17px}
+h1{font-size:clamp(28px,4vw,48px);margin:0;line-height:1.07;letter-spacing:-.04em}
+h2{font-size:16px;margin:0 0 8px}p{margin:8px 0}.muted,small{color:var(--muted)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 345px;gap:14px}
+.stage,.panel{border:1px solid var(--line);border-radius:13px;background:var(--card)}
+.stage{display:flex;flex-direction:column;min-width:0;overflow:hidden}
+.toolbar,.row{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.toolbar{padding:12px;border-bottom:1px solid var(--line)}
+.viewport{position:relative;min-height:410px;flex:1;background:radial-gradient(ellipse at center,#2c3730,#131a17)}
+canvas{position:absolute;inset:0;width:100%;height:100%}#view{touch-action:none;cursor:grab}#labels{pointer-events:none}
+.hint{padding:9px 12px;font-size:13px;color:var(--muted);border-top:1px solid var(--line)}
+.side{display:grid;gap:14px;align-content:start}.panel{padding:14px;min-width:0}
+button,select,input:not([type=range]){border:1px solid #4a5a51;background:#232e28;color:var(--ink);border-radius:6px;padding:7px 9px;font:inherit}
+button{cursor:pointer}button:hover,select:hover{border-color:var(--accent)}button[aria-pressed=true]{background:var(--accent);color:#192219;border-color:var(--accent)}
+button:disabled{opacity:.45;cursor:default}input[type=range]{width:100%;accent-color:var(--accent)}
+a{color:var(--accent)}table{border-collapse:collapse;width:100%;margin-top:7px;font-size:13px}td,th{padding:5px 4px;text-align:left;border-bottom:1px solid var(--line)}
+td:last-child{text-align:right;font-variant-numeric:tabular-nums}#picked{font:13px ui-monospace,monospace;overflow-wrap:anywhere}
+#marks{padding-left:19px;margin:8px 0;font-size:13px;max-height:140px;overflow:auto}#caption{font-size:13px}
+.source{margin-top:12px;font-size:13px}.panel[hidden]{display:none}
+.plots[hidden]{display:none}.plots{margin-top:14px}.plots-header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.plot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+.plot-card{border:1px solid var(--line);border-radius:9px;padding:10px;min-width:0;background:#151d18}
+.plot-card canvas{position:static;display:block;width:100%;height:170px;cursor:crosshair;touch-action:pan-y}
+.plot-card h3{font-size:14px;margin:0}.control-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:10px 0}
+.control-grid label{display:block;font-size:12px;color:var(--muted)}.control-grid input{width:100%;margin-top:3px}
+.warning{color:#f9ce90}.variant-key{color:#bfe78f}.baseline-key{color:#94c4e0}details{margin:12px 0}summary{cursor:pointer}
+@media(max-width:630px){.plot-grid{grid-template-columns:1fr}}
+@media(max-width:880px){.layout{grid-template-columns:1fr}.viewport{min-height:51vh}.side{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}}
+</style>
+</head>
+<body>
+<main>
+<header><div><h1>Terra suspension geometry</h1><p class="muted">DRV-0706 drive simulator · DRV-0686 suspension</p></div>
+<div class="row" aria-label="Model"><button id="cad" aria-pressed="true">Drive sim mesh</button><button id="linkage" aria-pressed="false">Notebook linkage</button></div></header>
+<div class="layout">
+<section class="stage" aria-label="3D model">
+<div class="toolbar"><button data-preset="iso">Isometric</button><button data-preset="end">Front</button><button data-preset="side">Side</button><button data-preset="top">Top</button><button data-preset="in" aria-label="Zoom in">+</button><button data-preset="out" aria-label="Zoom out">−</button></div>
+<div class="viewport"><canvas id="view" aria-label="Suspension model"></canvas><canvas id="labels" aria-hidden="true"></canvas></div>
+<div class="hint" id="hint" aria-live="polite">Drag to orbit · Scroll to zoom · Click a surface to measure</div>
+</section>
+<aside class="side">
+<section class="panel" id="physical">
+<h2>Drive simulation reference</h2>
+<p class="muted" id="caption">Original suspension mesh at the exported pose. XYZ is in millimeters from the rover frame origin. +X forward, +Y left, +Z up.</p>
+<label for="corner">Show</label> <select id="corner"><option value="">All corners</option><option value="fl">Front left</option><option value="fr">Front right</option><option value="rl">Rear left</option><option value="rr">Rear right</option></select>
+<p><small>Green markers are steering bearing centers from the drive sim. The export has no named control-arm pivot or shock-eye frames.</small></p>
+<table aria-label="Steering bearing centers"><thead><tr><th>Steer bearing</th><th>XYZ (mm)</th></tr></thead><tbody id="bearings"></tbody></table>
+</section>
+<section class="panel" id="measurement">
+<h2>Surface measurements</h2><p id="picked" aria-live="polite">Click a point on the mesh.</p>
+<div class="row"><input id="pointName" aria-label="Point name" placeholder="Point name" size="13" maxlength="60"><button id="savePoint" disabled>Mark point</button></div>
+<ol id="marks"></ol><div class="row"><button id="exportPoints" disabled>Download CSV</button><button id="clearPoints" disabled>Clear marks</button></div>
+<p><small>Clicks measure the visible surface. Use the Inventor bore or pin axis to confirm a joint center.</small></p>
+</section>
+<section class="panel" id="analytical" hidden>
+<h2>Suspension workbench</h2>
+<p class="muted" id="model-source">Planar notebook linkage. Coordinates are in the lower control-arm pivot frame.</p>
+<label for="travel">Wheel height from reference droop <output id="travelValue"></output></label>
+<input id="travel" type="range" step="any">
+<div class="row"><button data-pose="droop">Droop</button><button data-pose="ride">Ride height</button><button data-pose="bump">Bump</button></div>
+<p id="workbenchStatus" class="warning" aria-live="polite"></p>
+<div class="control-grid" id="springInputs"></div>
+<small>Stock spring rate is 128 N/in. The legacy equation uses 25.4 mm of effective preload. The starting corner load of 120 N is an example.</small>
+<details><summary>Shock mounts and travel limits</summary><div class="control-grid" id="geometryInputs"></div></details>
+<div class="row"><button id="pin">Pin current setup</button><button id="restore">Restore notebook</button><button id="mountExample">Lower eye +10 mm</button></div>
+<table aria-label="Current linkage pose"><thead><tr><th>At cursor</th><th class="baseline-key">Baseline</th><th class="variant-key">Variant</th></tr></thead><tbody id="numbers"></tbody></table>
+<table aria-label="Loaded ride height"><thead><tr><th>At corner load</th><th class="baseline-key">Baseline</th><th class="variant-key">Variant</th></tr></thead><tbody id="rideNumbers"></tbody></table>
+<small>Drag the wheel marker or scrub the plots. Dashed vertical lines mark the loaded ride position. Scroll to zoom and drag elsewhere to orbit.</small>
+</section>
+</aside>
+</div>
+<section class="panel plots" id="workbenchPlots" hidden>
+<div class="plots-header"><h2>Response through travel</h2><div class="row"><small class="baseline-key">Baseline</small><small class="variant-key">Variant</small><button id="exportSweep">Download sweep CSV</button></div></div>
+<div class="plot-grid" id="plotsGrid"></div>
+<p class="muted" id="plotAxis">Horizontal axis in every plot is mm above the pinned baseline’s droop.</p>
+</section>
+<p class="source muted">Geometry from the drive simulator’s Inventor export. See the <a href="./README.md">workbench notes</a> for model inputs.</p>
+</main>
+<script type="module" src="./viewer.mjs"></script>
+</body>
+</html>

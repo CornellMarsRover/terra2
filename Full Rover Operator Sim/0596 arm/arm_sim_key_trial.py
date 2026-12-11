@@ -116,12 +116,19 @@ def compare_controls(arm, fixture, report, seed, tcp, tcp_rpy):
 
     offsets = np.random.default_rng(seed).uniform(-1., 1., (5, 3))
     offsets *= [.005, .008, .008]
-    offsets[0] = 0.
+    cases = [("nominal", np.zeros(3))]
+    cases.extend(("seeded", offset) for offset in offsets[1:])
+    cases.extend([
+        ("lateral_inside", np.array([0., .5 * fixture.radial_clearance, 0.])),
+        ("lateral_outside", np.array([0., 1.5 * fixture.radial_clearance, 0.])),
+        ("axial_short", np.array([-.002, 0., 0.])),
+        ("axial_deep", np.array([.002, 0., 0.])),
+    ])
     runs, worst = [], None
-    for index, offset in enumerate(offsets):
+    for index, (case, offset) in enumerate(cases):
         for guarded in (False, True):
             result, task, actions = controlled_transfer(arm, fixture, offset, guarded)
-            result.update(scenario=index, controller="guarded" if guarded else "manual",
+            result.update(scenario=index, case=case, controller="guarded" if guarded else "manual",
                           estimate_offset_mm=(1000 * offset).round(3).tolist())
             runs.append(result)
             rank = (not result["completed"], result["recovery_s"], result["peak_alignment_mm"] or 0.)
@@ -137,8 +144,13 @@ def compare_controls(arm, fixture, report, seed, tcp, tcp_rpy):
     report.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf8")
     for controller in ("manual", "guarded"):
         trials = [run for run in runs if run["controller"] == controller]
-        print(json.dumps({"controller": controller, "completed": sum(run["completed"] for run in trials),
-                          "first_attempt": sum(run["first_attempt"] for run in trials), "trials": len(trials)}))
+        for group, names in (("nominal", {"nominal"}), ("seeded", {"seeded"}),
+                             ("isolated", {"lateral_inside", "lateral_outside", "axial_short", "axial_deep"})):
+            group_trials = [run for run in trials if run["case"] in names]
+            print(json.dumps({"controller": controller, "group": group,
+                              "completed": sum(run["completed"] for run in group_trials),
+                              "first_attempt": sum(run["first_attempt"] for run in group_trials),
+                              "trials": len(group_trials)}))
     print(report)
 
 
@@ -228,9 +240,13 @@ def controlled_transfer(arm, fixture, offset, guarded):
         reached = approach()
     else:
         reached = advance(staging + offset, aligned, evaluate=True)
-    if reached:
-        insert(seated_x + offset[0])
+    reached_depth_target = reached and insert(seated_x + offset[0])
     first_attempt = task.seated
+    radial, _, _ = task.alignment(task.tip, task.key_frame, True)
+    first_result = ("seated" if first_attempt else "approach_stopped" if not reached
+                    else "off_center" if radial > fixture.radial_clearance
+                    else "depth_target_short" if reached_depth_target else "insertion_stopped")
+    first_depth_mm = round(1000 * (task.tip[0] - fixture.panel_x), 3)
     recovery = 0
     if not first_attempt:
         retry_start = len(actions)
@@ -247,6 +263,8 @@ def controlled_transfer(arm, fixture, offset, guarded):
         advance(state()[1], aligned + fixture.turn_angle, evaluate=True)
     return {
         "completed": bool(task.turned), "first_attempt": bool(first_attempt),
+        "first_result": first_result, "first_depth_mm": first_depth_mm,
+        "first_radial_error_mm": round(1000 * radial, 3),
         "peak_alignment_mm": round(1000 * max(mouth_errors), 3) if mouth_errors else None,
         "minimum_panel_clearance_mm": round(1000 * min(clearances), 3) if clearances else None,
         "recovery_s": round(recovery * tick, 3), "joint_steps": len(actions) - 1,

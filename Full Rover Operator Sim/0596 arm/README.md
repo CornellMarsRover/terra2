@@ -96,9 +96,13 @@ delay and a moving base joint. Live MA600 vision waits for samples bracketing
 the frame timestamp and drops frames without a timely transform.
 
 The seeded controls benchmark compares scripted free jogging and guarded
-controls under the same lock-position errors. It reports first-attempt and
-overall success, peak lateral error near the mouth, minimum body-to-panel
-clearance, and recovery time on a virtual 60 Hz clock. It writes a joint-goal
+controls under the same lock-position errors. It reports nominal, seeded, and
+isolated-error cases separately. The isolated cases move one axis at a time:
+inside and outside lateral clearance, then short and deep along the lock axis.
+The JSON records why each first attempt ended, its final tip depth (zero at
+the panel), and its radial error before retry. It also reports overall success,
+peak lateral error near the mouth, minimum body-to-panel clearance, and
+recovery time on a virtual 60 Hz clock. It writes a joint-goal
 replay for the worst attempt. The scripted retry corrects the injected error
 to represent an operator correction.
 Use `--key-closeup` to test a provisional wrist-mounted camera. The CAD-mounted

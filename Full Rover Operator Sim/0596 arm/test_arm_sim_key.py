@@ -10,11 +10,30 @@ from arm_sim_capture import CapturePose
 from arm_sim_key import KeyFixture, KeyTask
 from arm_sim_key_control import KeyApproach, guarded_key_goal, insertion_input
 from arm_sim_key_trace import replay, save
-from arm_sim_key_trial import transfer
+from arm_sim_key_trial import controlled_transfer, transfer
 from arm_sim_model import Arm0596
 
 
 class KeyTaskTests(unittest.TestCase):
+    def test_key_control_diagnostics_preserve_first_failure_after_retry(self):
+        arm = Arm0596()
+        fixture = KeyFixture()
+        cases = (
+            ([0., .5 * fixture.radial_clearance, 0.], "seated"),
+            ([0., 1.5 * fixture.radial_clearance, 0.], "off_center"),
+            ([-.002, 0., 0.], "depth_target_short"),
+        )
+        for offset, expected in cases:
+            with self.subTest(expected=expected):
+                result, _, _ = controlled_transfer(arm, fixture, np.array(offset), True)
+                self.assertTrue(result["completed"])
+                self.assertEqual(result["first_result"], expected)
+                self.assertEqual(result["first_attempt"], expected == "seated")
+                if expected == "off_center":
+                    self.assertGreater(result["first_radial_error_mm"], 1000 * fixture.radial_clearance)
+                elif expected == "depth_target_short":
+                    self.assertLess(result["first_depth_mm"], 1000 * fixture.depth - 1.)
+
     def test_transfer_and_each_rejected_insertion_recover(self):
         arm = Arm0596()
         fixture = KeyFixture()

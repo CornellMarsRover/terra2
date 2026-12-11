@@ -15,5 +15,7 @@ colcon test-result --test-result-base build/cmr_fabric --verbose
 python3 -m pytest -q src/cmr_servo_control/test/test_ee_control_packet.py \
     src/cmr_servo_control/test/test_end_effector_servo_mapper.py
 
-# Keep the 0596 command watchdog covered without a desktop or ROS graph.
-python3 "Full Rover Operator Sim/0596 arm/test_arm_sim_jog_input.py"
+# Check the simulated arm control and ROS message paths without a desktop.
+arm_sim="Full Rover Operator Sim/0596 arm"
+python3 -m unittest discover -s "$arm_sim"
+python3 "$arm_sim/arm_sim_ros_smoke.py"

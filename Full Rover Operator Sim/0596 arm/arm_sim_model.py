@@ -14,6 +14,27 @@ POSITION_TOL = 0.00015
 ANGLE_TOL = np.deg2rad(0.075)
 # A radian of attitude error has the same cost as 0.20 m of position error.
 ATTITUDE_WEIGHT = 0.20
+JOG_LINEAR_SPEED = 0.10  # m/s for radial and vertical jogs
+JOG_AZIMUTH_SPEED = np.deg2rad(25)  # rad/s about the J1 axis
+
+
+def align_about_axis(hinge, direction, target):
+    """Rotate direction toward target in the plane normal to hinge."""
+    cross = hinge @ np.cross(direction, target)
+    dot = direction @ target - (hinge @ direction) * (hinge @ target)
+    return np.arctan2(cross, dot)
+
+
+def cylindrical_jog(point, yaw_center, axes, elapsed):
+    """Apply commanded changes in radius, azimuth and height around the base yaw axis."""
+    radial, azimuth, vertical = axes
+    x, y = point[:2] - yaw_center
+    radius = max(0., np.hypot(x, y) + radial * JOG_LINEAR_SPEED * elapsed)
+    theta = np.arctan2(y, x) + azimuth * JOG_AZIMUTH_SPEED * elapsed
+    goal = point.copy()
+    goal[:2] = yaw_center + radius * np.array([np.cos(theta), np.sin(theta)])
+    goal[2] += vertical * JOG_LINEAR_SPEED * elapsed
+    return goal
 
 
 def vector(element, attribute, default="0 0 0"):
@@ -93,6 +114,27 @@ class Arm0596:
         self.zero[1] = vertical
         self.lower[1] = max(self.lower[1], vertical - np.pi / 2)
         self.upper[1] = min(self.upper[1], vertical + np.pi / 2)
+        axes = self.kinematics(np.zeros(6))[-1][3:]
+        wrist = align_about_axis(axes[:, 4], axes[:, 5], axes[:, 3])
+        self.forearm_aligned_wrist = np.clip(wrist, self.lower[4], self.upper[4])
+
+    def upright_pose(self):
+        """Align the forearm and wrist roll axes with base +Z from vertical shoulder zero."""
+        pose = self.bound(self.zero)
+        up = np.array([0., 0., 1.])
+        for hinge_index in (2, 4):
+            axes = self.kinematics(pose)[-1][3:]
+            hinge, link = axes[:, hinge_index], axes[:, hinge_index + 1]
+            pose[hinge_index] += align_about_axis(hinge, link, up)
+        return self.bound(pose)
+
+    def joint_move(self, start, target):
+        """Use the shortest path on continuous joints and cap peak speed at 65 degrees/s."""
+        delta = self.bound(target) - start
+        continuous = ~np.isfinite(self.lower) & ~np.isfinite(self.upper)
+        delta[continuous] = (delta[continuous] + np.pi) % (2 * np.pi) - np.pi
+        duration = max(.35, 1.875 * np.max(np.abs(delta)) / np.deg2rad(65))
+        return delta, duration
 
     def bound(self, q):
         return np.clip(q, self.lower, self.upper)
@@ -132,7 +174,8 @@ class Arm0596:
         jacobian = np.array([ay*dz - az*dy, az*dx - ax*dz, ax*dy - ay*dx, ax, ay, az])
         return pivots, rotations, point, attitude, jacobian
 
-    def solve(self, position, start, attitude=None, locked=(), max_iterations=35):
+    def solve(self, position, start, attitude=None, locked=(), max_iterations=35,
+              position_tol=POSITION_TOL, angle_tol=ANGLE_TOL):
         """Damped Jacobian IK with a bounded step and strict acceptance tolerance."""
         q = self.bound(np.asarray(start, dtype=float))
         active = np.ones(6, dtype=bool)
@@ -154,7 +197,7 @@ class Arm0596:
         error, jacobian, metres, radians = evaluate(q)
         identity = np.eye(len(error))
         for iteration in range(max_iterations + 1):
-            if metres <= POSITION_TOL and radians <= ANGLE_TOL:
+            if metres <= position_tol and radians <= angle_tol:
                 return Solution(q, True, iteration, metres, radians)
             if iteration == max_iterations:
                 break

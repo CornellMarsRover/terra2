@@ -6,10 +6,115 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from arm_0596_ik import Arm as Reference
-from arm_sim_model import ANGLE_TOL, POSITION_TOL, URDF, Arm0596
+from arm_sim_camera import (
+    ArmCamera, BOARD_X, BOARD_Y, BUTTON_START, BUTTON_TRAVEL, BUTTON_Z,
+    DEFAULT_CAMERA_LINK, stop_at_panel,
+)
+from arm_sim_assist import CLUTCH_SCALE, Observation, blend_jog
+from arm_sim_control import JogRamp, cylindrical_alternatives, solve_forearm_jog, stick_response
+from arm_sim_model import ANGLE_TOL, POSITION_TOL, URDF, Arm0596, cylindrical_jog
 
 
 class ArmSimTests(unittest.TestCase):
+    def test_controller_ramps_and_stops_on_neutral(self):
+        ramp = JogRamp()
+        self.assertEqual(stick_response(1.), 1.)
+        self.assertLess(stick_response(.5), .5)
+        self.assertAlmostEqual(ramp.update((np.array([1., 0., 0.]), 0.), .02)[0][0], .18)
+        self.assertAlmostEqual(ramp.update((np.array([-1., 0., 0.]), 0.), .02)[0][0], -.18)
+        self.assertIsNone(ramp.update(None, .02))
+        np.testing.assert_equal(ramp.rate, np.zeros(4))
+
+    def test_combined_command_recovers_at_reach_limit(self):
+        arm = Arm0596()
+        start = np.array([.32889549, .88855542, -1.28291203, 0., arm.forearm_aligned_wrist, 0.])
+        point = arm.forward(start)[1]
+        pivot, dt = arm.offsets[0, :2], 1. / 60
+        jog = np.array([1., .4, .5])
+        target = cylindrical_jog(point, pivot, jog, dt)
+        result, assisted, limited = solve_forearm_jog(
+            arm, start, point, target, target, dt, cylindrical_alternatives(point, pivot, jog, dt))
+        self.assertIsNotNone(result)
+        self.assertTrue(limited)
+        self.assertFalse(assisted)
+        self.assertLessEqual(np.max(np.abs(result.q - start)), np.deg2rad(100) * dt)
+        self.assertGreater((arm.forward(result.q)[1] - point) @ (target - point), 0)
+
+    def test_panel_stop_allows_full_button_travel_and_retreat(self):
+        point = np.array([BOARD_X - .05, BOARD_Y, BUTTON_Z])
+        target = point + [.10, 0., 0.]
+        contact = stop_at_panel(point, target)
+        self.assertAlmostEqual(contact[0], BUTTON_START + BUTTON_TRAVEL)
+        self.assertIs(stop_at_panel(contact, point), point)
+        plain = point + [0., .12, 0.]
+        self.assertAlmostEqual(stop_at_panel(plain, plain + [.10, 0., 0.])[0], BOARD_X - .004)
+        outside = plain + [0., .3, 0.]
+        free = outside + [.1, 0., 0.]
+        self.assertIs(stop_at_panel(outside, free), free)
+
+    def test_clutch_changes_small_jogs_by_ten_without_ik_deadband(self):
+        arm = Arm0596()
+        _, point, _, _ = arm.forward(np.zeros(6))
+        pivot = arm.offsets[0, :2]
+        full = cylindrical_jog(point, pivot, [1, 0, 0], .016)
+        slow = cylindrical_jog(point, pivot, [1, 0, 0], .016 * CLUTCH_SCALE)
+        np.testing.assert_allclose(slow - point, (full - point) / 10, atol=1e-12)
+        solved = arm.solve(slow, np.zeros(6), locked=(3, 5), position_tol=.000005)
+        self.assertTrue(solved.converged)
+        self.assertGreater(np.linalg.norm(solved.q), .0001)
+
+    def test_assist_is_bounded_and_yields_to_operator(self):
+        point = np.array([0., 0., 0.])
+        tag = Observation(10., "Tag 12", point, np.array([.20, .20, 0.]))
+        toward = np.array([.002, 0., 0.])
+        adjusted = blend_jog(point, toward, tag, .020, 10.1)
+        self.assertGreater(adjusted[1], 0)
+        self.assertLessEqual(np.linalg.norm(adjusted - toward), .000601)
+        self.assertGreater(np.linalg.norm(adjusted - toward), .0005)
+        for manual in (-toward, point):
+            np.testing.assert_equal(blend_jog(point, manual, tag, .020, 10.1), manual)
+        np.testing.assert_equal(blend_jog(point, toward, tag, .020, 10.4), toward)
+        ray = Observation(10., "button", np.array([-.20, .10, 0.]),
+                          np.array([1., 0., 0.]), bearing_only=True)
+        lateral = np.array([0., .002, 0.])
+        result = blend_jog(point, lateral, ray, .020, 10.1)
+        self.assertGreater(result[1], lateral[1])
+        self.assertEqual(result[0], 0.)
+
+    def test_cad_camera_moves_with_upper_arm_and_ignores_wrist_joints(self):
+        arm = Arm0596(tcp_xyz=(0.2, -0.02, 0.08), tcp_rpy=(0.1, -0.2, 0.5))
+        camera = ArmCamera()
+        index = arm.links.index(DEFAULT_CAMERA_LINK)
+        home, _, _, _ = arm.forward(np.zeros(6))
+        lens, frame = camera.pose(home[index])
+        np.testing.assert_allclose(lens, [.09474, .05822, .55459], atol=5e-6)
+        np.testing.assert_allclose(frame[:, 0], arm.axes[3], atol=1e-4)
+        wrist_only, _, _, _ = arm.forward([0, 0, 0, 0, 0.3, -0.8])
+        moved_lens, moved_frame = camera.pose(wrist_only[index])
+        np.testing.assert_allclose(moved_lens, lens)
+        np.testing.assert_allclose(moved_frame, frame)
+        rolled, _, _, _ = arm.forward([0, 0, 0, np.pi / 3, 0, 0])
+        moved_lens, moved_frame = camera.pose(rolled[index])
+        self.assertGreater(np.linalg.norm(moved_lens - lens), 0.04)
+        np.testing.assert_allclose(moved_frame[:, 0], frame[:, 0], atol=1e-4)
+        self.assertAlmostEqual(frame[:, 2] @ moved_frame[:, 2], 0.5, places=5)
+
+    def test_cylindrical_jogs_use_the_j1_pivot_and_independent_axes(self):
+        arm = Arm0596()
+        _, point, _, _ = arm.forward(np.zeros(6))
+        pivot = arm.offsets[0, :2]
+        turn = cylindrical_jog(point, pivot, [0, 1, 0], 0.4)
+        expected = arm.forward([np.deg2rad(10), 0, 0, 0, 0, 0])[1]
+        np.testing.assert_allclose(turn, expected, atol=1e-12)
+        raised = cylindrical_jog(point, pivot, [0, 0, 1], 0.2)
+        np.testing.assert_allclose(raised, point + [0, 0, 0.02])
+        extended = cylindrical_jog(point, pivot, [1, 0, 0], 0.2)
+        self.assertAlmostEqual(np.linalg.norm(extended[:2] - pivot) -
+                               np.linalg.norm(point[:2] - pivot), 0.02)
+        self.assertAlmostEqual(extended[2], point[2])
+        retracted = cylindrical_jog(point, pivot, [-1, 0, 0], 10)
+        np.testing.assert_allclose(retracted[:2], pivot)
+
     def test_fk_matches_original_urdf_chain(self):
         arm = Arm0596()
         reference = Reference(URDF)

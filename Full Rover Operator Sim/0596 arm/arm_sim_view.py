@@ -2,12 +2,14 @@
 
 from ctypes import c_void_p
 from pathlib import Path
-from time import perf_counter
-
 import numpy as np
 import pygame as pg
 from OpenGL import GL as gl
 from OpenGL.GLU import gluLookAt, gluPerspective
+from arm_sim_camera import (
+    BOARD_X, BOARD_Y, BOARD_Z, BUTTON_Z, BUTTON_START, BUTTON_TRAVEL, BUTTON_CONTACT_RADIUS,
+    MARKERS, MARKER_SIZE,
+)
 
 
 WIDTH, HEIGHT, SIDEBAR = 1100, 660, 328
@@ -21,10 +23,14 @@ SLIDER_Y = 235
 SLIDER_ROW = 38
 SLIDER_START, SLIDER_WIDTH = 53, 188
 FPS_CAP = 60
+CLUTCH_BUTTON = (24, 76, 130, 23)
+ASSIST_BUTTON = (162, 76, 142, 23)
+UPRIGHT_BUTTON = (24, 452, 280, 23)
+FEED_RECT = (16, 16, 320, 240)
 
 
 class View:
-    def __init__(self, model, skeleton=False):
+    def __init__(self, model, skeleton=False, camera=None, camera_link=4, show_camera=True):
         pg.init()
         pg.display.set_mode((WIDTH, HEIGHT), pg.OPENGL | pg.DOUBLEBUF)
         pg.display.set_caption("Terra | 0596 Arm")
@@ -33,24 +39,37 @@ class View:
         self.heading = pg.font.SysFont("Segoe UI", 29, bold=True)
         self.mono = pg.font.SysFont("Consolas", 18)
         self.panel = pg.Surface((SIDEBAR, HEIGHT))
-        self.texture = gl.glGenTextures(1)
-        gl.glBindTexture(gl.GL_TEXTURE_2D, self.texture)
-        gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MIN_FILTER, gl.GL_NEAREST)
-        gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAG_FILTER, gl.GL_NEAREST)
-        gl.glTexImage2D(
-            gl.GL_TEXTURE_2D, 0, gl.GL_RGBA, SIDEBAR, HEIGHT, 0,
-            gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, None,
-        )
+        self.texture = self.make_texture(self.panel)
+        self.camera = camera
+        self.camera_link = camera_link
+        self.show_camera = show_camera
+        self.yaw_center = model.offsets[0, :2]
+        caption = pg.Surface((FEED_RECT[2], 24))
+        caption.fill((23, 30, 36))
+        caption.blit(self.font.render("Arm camera   ·   C to hide", True, (225, 235, 234)), (8, 2))
+        self.feed_caption = self.make_texture(caption)
         gl.glEnable(gl.GL_NORMALIZE)
         gl.glEnable(gl.GL_COLOR_MATERIAL)
         gl.glLightfv(gl.GL_LIGHT0, gl.GL_AMBIENT, (0.37, 0.37, 0.40, 1))
         gl.glLightfv(gl.GL_LIGHT0, gl.GL_DIFFUSE, (0.85, 0.82, 0.75, 1))
         gl.glClearColor(0.091, 0.120, 0.141, 1)
-        self.azimuth, self.elevation, self.distance = -56.0, 25.0, 1.38
+        self.azimuth, self.elevation, self.distance = 100.0, 25.0, 1.55
         self.meshes = [] if skeleton else [
             (visual, *self.upload(visual.path)) for visual in model.visuals
         ]
         self.panel_key = None
+
+    @staticmethod
+    def make_texture(surface):
+        texture = gl.glGenTextures(1)
+        gl.glBindTexture(gl.GL_TEXTURE_2D, texture)
+        gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MIN_FILTER, gl.GL_NEAREST)
+        gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAG_FILTER, gl.GL_NEAREST)
+        gl.glTexImage2D(
+            gl.GL_TEXTURE_2D, 0, gl.GL_RGBA, *surface.get_size(), 0,
+            gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, pg.image.tobytes(surface, "RGBA", True),
+        )
+        return texture
 
     @staticmethod
     def upload(path):
@@ -72,7 +91,11 @@ class View:
         gl.glBindBuffer(gl.GL_ARRAY_BUFFER, buffer)
         gl.glBufferData(gl.GL_ARRAY_BUFFER, vertices.nbytes, vertices, gl.GL_STATIC_DRAW)
         gl.glBindBuffer(gl.GL_ARRAY_BUFFER, 0)
-        return buffer, len(facets) * 3
+        corners = facets["vertex"].reshape(-1, 3)
+        lowest, highest = corners.min(axis=0), corners.max(axis=0)
+        center = (lowest + highest) / 2
+        radius = np.linalg.norm(highest - center)
+        return buffer, len(facets) * 3, center, radius
 
     def orbit(self, dx, dy):
         self.azimuth -= dx * 0.35
@@ -81,23 +104,68 @@ class View:
     def zoom(self, wheel):
         self.distance = float(np.clip(self.distance * 0.90**wheel, 0.55, 4.0))
 
-    def draw_scene(self, links, point, attitude, target):
-        gl.glViewport(0, 0, VIEW, HEIGHT)
+    def draw_scene(self, links, point, attitude, target, capture=False):
+        lens, camera_frame = self.camera.pose(links[self.camera_link]) if self.camera else (None, None)
+        packet = None
+        if capture and not self.show_camera:
+            self.draw_feed(links, point, lens, camera_frame, capture=True)
+            packet = self.camera_packet(lens, camera_frame)
         gl.glClear(gl.GL_COLOR_BUFFER_BIT | gl.GL_DEPTH_BUFFER_BIT)
-        gl.glEnable(gl.GL_DEPTH_TEST)
-        gl.glMatrixMode(gl.GL_PROJECTION)
-        gl.glLoadIdentity()
-        gluPerspective(42, VIEW / HEIGHT, 0.025, 15)
-        gl.glMatrixMode(gl.GL_MODELVIEW)
-        gl.glLoadIdentity()
         azimuth, elevation = np.deg2rad((self.azimuth, self.elevation))
         center = np.array([0.13, 0, 0.38])
         eye = center + self.distance * np.array([
             np.cos(azimuth) * np.cos(elevation),
             np.sin(azimuth) * np.cos(elevation), np.sin(elevation),
         ])
-        gluLookAt(*eye, *center, 0, 0, 1)
+        self.set_view((0, 0, VIEW, HEIGHT), 42, eye, center, (0, 0, 1))
+        self.draw_world(links, point)
+        if self.camera:
+            self.camera_outline(lens, camera_frame)
+        self.draw_axes(point, attitude, target)
+        if self.camera and self.show_camera:
+            self.draw_feed(links, point, lens, camera_frame)
+            if capture:
+                packet = self.camera_packet(lens, camera_frame)
+        return packet
+
+    @staticmethod
+    def camera_packet(lens, camera_frame):
+        x, y, width, height = FEED_RECT
+        raw = gl.glReadPixels(x, y, width, height, gl.GL_RGB, gl.GL_UNSIGNED_BYTE)
+        pixels = np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 3)[::-1].tobytes()
+        return pixels, lens, camera_frame
+
+    @staticmethod
+    def set_view(rect, fov, eye, aim, up):
+        gl.glViewport(*rect)
+        gl.glEnable(gl.GL_DEPTH_TEST)
+        gl.glMatrixMode(gl.GL_PROJECTION)
+        gl.glLoadIdentity()
+        gluPerspective(fov, rect[2] / rect[3], 0.015, 15)
+        gl.glMatrixMode(gl.GL_MODELVIEW)
+        gl.glLoadIdentity()
+        gluLookAt(*eye, *aim, *up)
+
+    def draw_feed(self, links, point, lens, frame, capture=False):
+        forward, up = frame[:, 0], frame[:, 2]
+        x, y, width, height = FEED_RECT
+        gl.glEnable(gl.GL_SCISSOR_TEST)
+        gl.glScissor(x - 1, y - 1, width + 2, height + 26)
+        gl.glClearColor(.29, .38, .40, 1)
+        gl.glClear(gl.GL_COLOR_BUFFER_BIT)
+        gl.glClearColor(.091, .120, .141, 1)
+        gl.glScissor(x, y, width, height)
+        gl.glClear(gl.GL_COLOR_BUFFER_BIT | gl.GL_DEPTH_BUFFER_BIT)
+        self.set_view(FEED_RECT, self.camera.fov, lens, lens + forward, up)
+        self.draw_world(links, point, (lens, forward))
+        gl.glDisable(gl.GL_DEPTH_TEST)
+        gl.glDisable(gl.GL_SCISSOR_TEST)
+        if not capture:
+            self.draw_texture(self.feed_caption, (x, y + height, width, 24))
+
+    def draw_world(self, links, point, camera=None):
         gl.glLightfv(gl.GL_LIGHT0, gl.GL_POSITION, (-0.3, -0.7, 1.6, 0))
+        self.draw_board(point)
         gl.glBegin(gl.GL_LINES)
         for i in range(-12, 13):
             grid = i / 10
@@ -112,9 +180,15 @@ class View:
             gl.glEnable(gl.GL_LIGHT0)
             gl.glEnableClientState(gl.GL_VERTEX_ARRAY)
             gl.glEnableClientState(gl.GL_NORMAL_ARRAY)
-            for visual, buffer, count in self.meshes:
-                gl.glPushMatrix()
+            for visual, buffer, count, center, radius in self.meshes:
                 pose = links[visual.link] @ visual.transform
+                if camera is not None:
+                    lens, forward = camera
+                    world_center = pose[:3, :3] @ center + pose[:3, 3]
+                    world_radius = radius * np.linalg.norm(visual.transform[:3, :3], axis=0).max()
+                    if (world_center - lens) @ forward + world_radius < 0.015:
+                        continue
+                gl.glPushMatrix()
                 gl.glMultMatrixf(np.ascontiguousarray(pose.T, dtype=np.float32))
                 gl.glColor3f(*(0.50, 0.58, 0.62) if visual.link in (0, 3, 6) else (0.74, 0.28, 0.19))
                 gl.glBindBuffer(gl.GL_ARRAY_BUFFER, buffer)
@@ -134,7 +208,75 @@ class View:
                 gl.glVertex3dv(link[:3, 3])
             gl.glVertex3dv(point)
             gl.glEnd()
+            gl.glLineWidth(1)
 
+    @staticmethod
+    def camera_outline(lens, frame):
+        corners = [
+            lens + frame @ np.array([0, y, z])
+            for y, z in ((-.024, -.018), (.024, -.018), (.024, .018), (-.024, .018))
+        ]
+        gl.glColor3f(.35, .82, .73)
+        gl.glLineWidth(2)
+        gl.glBegin(gl.GL_LINE_LOOP)
+        for corner in corners:
+            gl.glVertex3dv(corner)
+        gl.glEnd()
+        gl.glBegin(gl.GL_LINES)
+        gl.glVertex3dv(lens)
+        gl.glVertex3dv(lens + frame[:, 0] * .11)
+        gl.glEnd()
+        gl.glLineWidth(1)
+
+    @staticmethod
+    def draw_board(point):
+        def rect(x, y0, y1, z0, z1):
+            for y, z in ((y0, z0), (y1, z0), (y1, z1), (y0, z1)):
+                gl.glVertex3f(x, BOARD_Y + y, z)
+
+        button_z = BUTTON_Z
+        over_button = np.hypot(point[1] - BOARD_Y, point[2] - button_z) < BUTTON_CONTACT_RADIUS
+        travel = np.clip(point[0] - BUTTON_START, 0., BUTTON_TRAVEL) if over_button else 0.
+        # Give the simulated pushbutton visible travel without changing CAD collision geometry.
+        for depth, radius, color in (
+            (.008, .072, (.24, .28, .30)),
+            (.022 - travel, .064, (.90, .23, .14) if travel < .008 else (.57, .13, .08)),
+        ):
+            # Draw discs first. The backplate is behind both faces and depth testing
+            # preserves the front surfaces when it is drawn below.
+            gl.glColor3f(*color)
+            gl.glBegin(gl.GL_TRIANGLE_FAN)
+            gl.glVertex3f(BOARD_X - depth, BOARD_Y, button_z)
+            for angle in np.linspace(0., 2 * np.pi, 33):
+                gl.glVertex3f(BOARD_X - depth, BOARD_Y + radius * np.cos(angle),
+                              button_z + radius * np.sin(angle))
+            gl.glEnd()
+
+        gl.glBegin(gl.GL_QUADS)
+        gl.glColor3f(.33, .40, .41)
+        for center in (-.174, .174):
+            rect(BOARD_X, center - .013, center + .013, 0, BOARD_Z)
+        rect(BOARD_X, -.206, .206, BOARD_Z - .21, BOARD_Z + .085)
+        gl.glColor3f(.82, .84, .82)
+        rect(BOARD_X - .002, -.199, .199, BOARD_Z - .203, BOARD_Z + .078)
+        cell = MARKER_SIZE / 6
+        for tag_id, center, height, depth, cells in MARKERS:
+            z = BOARD_Z + height
+            depth -= travel if tag_id == 42 else 0.
+            if tag_id == 42:
+                gl.glColor3f(.94, .93, .90)
+                rect(BOARD_X - depth + .001, -.044, .044, z - .044, z + .044)
+            for row, bits in enumerate(cells):
+                top = z + MARKER_SIZE / 2 - row * cell
+                for col, bit in enumerate(bits):
+                    left = center + MARKER_SIZE / 2 - col * cell
+                    level = 0.96 if bit == "1" else 0.035
+                    gl.glColor3f(level, level, level)
+                    rect(BOARD_X - depth, left - cell, left, top - cell, top)
+        gl.glEnd()
+
+    @staticmethod
+    def draw_axes(point, attitude, target):
         gl.glDisable(gl.GL_DEPTH_TEST)
         gl.glLineWidth(2)
         gl.glBegin(gl.GL_LINES)
@@ -151,20 +293,34 @@ class View:
         gl.glEnd()
         gl.glLineWidth(1)
 
-    def draw_panel(self, angles, point, rpy, mode, step, status):
-        key = (tuple(angles.round(1)), tuple(point.round(4)), tuple(rpy.round(1)), mode, step, status)
+    def draw_panel(self, angles, point, rpy, mode, step, status, gamepad_status="",
+                   clutch=False, assist=False, target_label="", moving_upright=False):
+        key = (tuple(angles.round(1)), tuple(point.round(4)), tuple(rpy.round(1)), mode,
+               step, status, gamepad_status, clutch, assist, target_label, moving_upright)
         if key != self.panel_key:
             self.panel_key = key
             self.panel.fill(PANEL)
             label = self.label
             label("CORNELL MARS ROVER", 24, 24, MUTED)
             label("0596 Arm", 24, 42, INK, self.heading)
+            for box, enabled, title in (
+                (CLUTCH_BUTTON, clutch, "Clutch 10× (R1)" if clutch else "Clutch off (R1)"),
+                (ASSIST_BUTTON, assist, "Assist on (V)" if assist else "Assist off (V)"),
+            ):
+                pg.draw.rect(self.panel, TEAL if enabled else (213, 221, 214), box, border_radius=4)
+                label(title, box[0] + 9, box[1] + 1, PANEL if enabled else INK)
             label("Tool pose / arm base", 24, 100, TEAL)
             label("        X        Y        Z", 23, 124, MUTED, self.mono)
             label(f"mm {point[0]*1000:8.1f} {point[1]*1000:8.1f} {point[2]*1000:8.1f}", 18, 145, INK, self.mono)
             label(f"RPY   {rpy[0]:7.1f} {rpy[1]:7.1f} {rpy[2]:7.1f}°", 20, 170, INK, self.mono)
-            pg.draw.line(self.panel, (180, 187, 180), (24, 199), (304, 199))
-            label("Joint angles", 24, 209, TEAL)
+            if gamepad_status:
+                x, y = point[:2] - self.yaw_center
+                label(f"J1 polar     r {np.hypot(x, y)*1000:.1f} mm     θ {np.degrees(np.arctan2(y, x)):.1f}°",
+                      24, 194, MUTED)
+                pg.draw.line(self.panel, (180, 187, 180), (24, 213), (304, 213))
+            else:
+                pg.draw.line(self.panel, (180, 187, 180), (24, 199), (304, 199))
+            label("Joint angles", 24, 218 if gamepad_status else 209, TEAL)
             for i, angle in enumerate(angles):
                 y = SLIDER_Y + SLIDER_ROW * i
                 limit = 90 if i == 1 else 180
@@ -174,25 +330,44 @@ class View:
                              (SLIDER_START + SLIDER_WIDTH, y + 12), 2)
                 pg.draw.circle(self.panel, TEAL, (knob, y + 12), 5)
                 label(f"{angle:6.1f}°", 246, y + 1, INK, self.mono)
-            pg.draw.line(self.panel, (180, 187, 180), (24, 461), (304, 461))
-            label(f"{mode}  ·  {step}", 24, 478, TEAL)
+            pg.draw.rect(self.panel, TEAL if moving_upright else (213, 221, 214),
+                         UPRIGHT_BUTTON, border_radius=4)
+            label("Stop upright move" if moving_upright else "Stand upright",
+                  33, 453, PANEL if moving_upright else INK)
+            if assist:
+                select_status = f"Assist · {target_label}" if target_label else "Assist · select a target"
+                label(select_status, 24, 478, TEAL)
+            else:
+                label(f"{mode}  ·  {step}{' / 10' if clutch else ''}", 24, 478, TEAL)
             label("← → X    ↑ ↓ Y    PgUp / PgDn Z", 24, 505)
             label("Tab pose mode    Shift finer    Home CAD zero", 24, 529)
-            label("Right drag orbit    Scroll zoom", 24, 553)
-            label(status, 24, 590, INK)
+            if gamepad_status:
+                label("Left stick   ← → θ orbit   ↑ ↓ height", 24, 553)
+                label("Right stick  ← → J4 roll   ↑ ↓ radius", 24, 575)
+                label(gamepad_status, 24, 605, TEAL)
+                label(status, 24, 629, INK)
+            else:
+                label("Right drag orbit    Scroll zoom", 24, 553)
+                label(status, 24, 590, INK)
+            if self.camera:
+                label("C toggles arm-camera feed", 24, 572 if not gamepad_status else 589, MUTED)
             gl.glBindTexture(gl.GL_TEXTURE_2D, self.texture)
             gl.glTexSubImage2D(
                 gl.GL_TEXTURE_2D, 0, 0, 0, SIDEBAR, HEIGHT, gl.GL_RGBA,
                 gl.GL_UNSIGNED_BYTE, pg.image.tobytes(self.panel, "RGBA", True),
             )
-        gl.glViewport(VIEW, 0, SIDEBAR, HEIGHT)
+        self.draw_texture(self.texture, (VIEW, 0, SIDEBAR, HEIGHT))
+
+    @staticmethod
+    def draw_texture(texture, rect):
+        gl.glViewport(*rect)
         gl.glMatrixMode(gl.GL_PROJECTION)
         gl.glLoadIdentity()
         gl.glMatrixMode(gl.GL_MODELVIEW)
         gl.glLoadIdentity()
         gl.glColor3f(1, 1, 1)
         gl.glEnable(gl.GL_TEXTURE_2D)
-        gl.glBindTexture(gl.GL_TEXTURE_2D, self.texture)
+        gl.glBindTexture(gl.GL_TEXTURE_2D, texture)
         gl.glBegin(gl.GL_QUADS)
         for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
             gl.glTexCoord2f(u, v)

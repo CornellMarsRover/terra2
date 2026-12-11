@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 from arm_sim_assist import BUTTON_LABEL, MAX_OBSERVATION_AGE, Observation
 from arm_sim_yolo import ObjectDetector
+from arm_sim_camera import MARKERS
 
 
 WINDOW = "Terra | Arm Camera Tag Tracking"
@@ -66,6 +67,28 @@ def tag_in_base(position_optical, lens_base, camera_in_base):
     return lens_base + camera_in_base @ np.array([forward, -right, -down])
 
 
+
+def panel_button_reference(samples, captured_at, camera_origin):
+    """Infer the selected button from fresh poses on the known practice panel."""
+    button_y, button_z, button_depth = next(marker[1:4] for marker in MARKERS if marker[0] == 42)
+    markers = {marker[0]: marker[1:4] for marker in MARKERS if marker[0] != 42}
+    candidates = []
+    for identifier, center, rotation, error in samples:
+        if identifier in markers and error <= .5:
+            y, z, depth = markers[identifier]
+            # Printed right is -Y, printed up is +Z, and the normal is -X at panel home.
+            offset = np.array([y - button_y, button_z - z, button_depth - depth])
+            candidates.append((error, center + rotation @ offset, rotation[:, 2]))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    _, center, normal = candidates[0]
+    if any(np.linalg.norm(position - center) > .02 for _, position, _ in candidates[1:]):
+        return None
+    center = np.mean([position for _, position, _ in candidates], axis=0)
+    return Observation(captured_at, BUTTON_LABEL, camera_origin, center, normal=normal,
+                       lateral_deadband=.0025, correction_gain=.35)
+
 @dataclass(frozen=True)
 class Target:
     label: str
@@ -95,7 +118,8 @@ def publish_latest(queue, value):
             pass
 
 
-def display_stream(frames, targets, poses, stop, width, height, vertical_fov, tag_size, weights):
+def display_stream(frames, targets, poses, stop, width, height, vertical_fov, tag_size, weights,
+                   panel_fallback):
     detector = TagDetector(width, height, vertical_fov, tag_size)
     objects = ObjectDetector(weights)
     cv2.setNumThreads(1)
@@ -136,6 +160,7 @@ def display_stream(frames, targets, poses, stop, width, height, vertical_fov, ta
                     next_object_frame = now + .20
                 visible = []
                 pose_array = []
+                panel_samples = []
                 optical = camera_in_base[:, [1, 2, 0]] * [-1, -1, 1]
                 estimated_optical = estimated_frame[:, [1, 2, 0]] * [-1, -1, 1]
                 for tag_id, corner, optical_xyz, error, rotation in detector.detect(gray, include_rotation=True):
@@ -151,6 +176,7 @@ def display_stream(frames, targets, poses, stop, width, height, vertical_fov, ta
                             captured_at, label, estimated_lens, feedback, normal=normal), outline, error,
                             base_position=xyz))
                         pose_array.append((tag_id, xyz, rotation_base))
+                        panel_samples.append((tag_id, feedback, estimated_optical @ rotation, error))
                 if poses is not None:
                     publish_latest(poses, (captured_at, pose_array))
                 if objects.result is not None:
@@ -178,14 +204,19 @@ def display_stream(frames, targets, poses, stop, width, height, vertical_fov, ta
                         active = candidates[0] if len(candidates) == 1 else None
                     if active is not None:
                         selection = active
-                publish_latest(targets, None if active is None else active.observation)
+                fallback = None
+                if (panel_fallback and active is None and selection is not None
+                        and selection.label == BUTTON_LABEL and not selection.observation.bearing_only):
+                    fallback = panel_button_reference(panel_samples, captured_at, estimated_lens)
+                publish_latest(targets, fallback if active is None else active.observation)
                 display = cv2.resize(bgr, None, fx=2, fy=2,
                                      interpolation=cv2.INTER_NEAREST)
                 tags = [item for item in visible if not item.observation.bearing_only][:3]
                 canvas = cv2.copyMakeBorder(display, 0, 50 + 23 * len(tags), 0, 0,
                                             cv2.BORDER_CONSTANT, value=(34, 29, 25))
                 selected = "Click a detection to select" if selection is None else (
-                    f"Selected: {selection.label}" + (" (out of view)" if active is None else ""))
+                    f"Selected: {selection.label}" + (" (panel reference)" if fallback is not None else
+                                                    " (out of view)" if active is None else ""))
                 cv2.putText(canvas, selected, (14, height * 2 + 19),
                             cv2.FONT_HERSHEY_SIMPLEX, .54, (196, 204, 201), 1, cv2.LINE_AA)
                 status = objects.status.replace("·", "-")
@@ -214,7 +245,7 @@ def display_stream(frames, targets, poses, stop, width, height, vertical_fov, ta
 
 
 class VisionStream:
-    def __init__(self, width, height, vertical_fov, tag_size, weights=None, publish_poses=False):
+    def __init__(self, width, height, vertical_fov, tag_size, weights=None, publish_poses=False, panel_fallback=True):
         context = mp.get_context("spawn")
         self.frames = context.Queue(maxsize=1)
         self.targets = context.Queue(maxsize=1)
@@ -222,7 +253,7 @@ class VisionStream:
         self.stop = context.Event()
         self.process = context.Process(
             target=display_stream, args=(self.frames, self.targets, self.poses, self.stop, width, height,
-                                         vertical_fov, tag_size, weights),
+                                         vertical_fov, tag_size, weights, panel_fallback),
             daemon=True,
         )
         self.process.start()

@@ -93,6 +93,37 @@ move. The numbers represent quantization only. Real mounting zeros, magnetic
 angle error, filtering, and SPI transport need hardware measurements.
 [MA600 datasheet](https://www.monolithicpower.com/en/documentview/productdocument/index/version/2/document_type/Datasheet/lang/en/sku/MA600GQ/document_id/10535/)
 
+## Replay a shoulder load reversal
+
+```sh
+python arm_sim.py --reversal-benchmark reversal.csv
+```
+
+This runs without a window and records the motor, measured output, physical
+output, and tool pose while reversing the load partway through a panel task.
+It tests nominal feedback, a 50 ms transport delay, a missed-sample burst, an
+invalid sample, and a 0.20° shoulder mounting zero error. It reports peak tip
+error before correction, settling time below 0.7 mm, motion while stale, and
+completed presses. These are simulation results for a prescribed load change.
+
+In interactive MA600 mode, `--ma600-delay-ms` and `--ma600-drop-every` inject
+transport faults. A sample older than 100 ms or an invalid sample pauses
+motion. Center the PS4 sticks or release the ROS jog command after feedback
+recovers. The outer loop reduces gain for delayed measurements and limits
+shoulder motor take-up during a jog reversal.
+
+Use `--ma600-zero-error-deg` to inject six mounting zero errors in J1–J6 order.
+Use `--ma600-zero-correction-deg` to subtract measured zero offsets. For bench
+calibration, record each joint at an independently measured datum, verify its
+sign with a small unloaded move, then record motor and output angle on both
+load flanks to estimate the shoulder gap. Repeat at multiple poses and loads
+before transferring the offsets to a controller.
+
+After selecting the practice button, the tracker can use fresh poses from either
+fixed panel tag to infer the button's lateral position when tag 42 leaves view.
+It rejects disagreeing panel poses and uses a wider deadband and lower gain
+for the inferred target. The tracker status identifies a panel reference. Use `--no-panel-fallback` for a direct-visibility comparison.
+
 ## Run the standalone sim on ROS 2 Jazzy
 
 From the Terra root on Ubuntu 24.04 with Jazzy installed:
@@ -127,6 +158,14 @@ ROS environment. Stopping the publisher lets the watchdog stop jogging.
 ```bash
 ros2 topic hz /arm0596_sim/camera/image_raw
 ros2 topic pub -r 20 /arm0596_sim/jog geometry_msgs/msg/TwistStamped   '{header: auto, twist: {linear: {x: 0.02}}}'
+```
+
+To exercise DDS jog input and measured joint, camera, and TF output from the
+same bridge without a window, source the Jazzy overlay and run this from the
+arm folder:
+
+```bash
+python3 arm_sim_ros_smoke.py
 ```
 
 The Jazzy package builds the C++ jog kernel and the desktop uses it when found

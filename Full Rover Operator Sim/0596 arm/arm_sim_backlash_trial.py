@@ -12,7 +12,7 @@ from arm_sim_camera import BOARD_X, BOARD_Y, BOARD_Z, BUTTON_START, BUTTON_Z, MA
 from arm_sim_contact import PracticeButton
 from arm_sim_ma600 import MA600Feedback
 from arm_sim_view import FEED_RECT, pg
-from arm_sim_vision import TagDetector, tag_in_base
+from arm_sim_vision import TagDetector, panel_button_reference, tag_in_base
 
 
 def observe(arm, camera, view, plant, detector):
@@ -30,9 +30,16 @@ def observe(arm, camera, view, plant, detector):
     _, pixels, _, _, reference = packet
     width, height = FEED_RECT[2:]
     rgb = np.frombuffer(pixels, np.uint8).reshape(height, width, 3)
-    observations = {marker: xyz for marker, _, xyz, error
-                    in detector.detect(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)) if error <= .75}
-    return observations, reference
+    observations = {}
+    panel = []
+    lens, frame = reference
+    optical_to_base = frame[:, [1, 2, 0]] * [-1, -1, 1]
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    for marker, _, xyz, error, rotation in detector.detect(gray, include_rotation=True):
+        if error <= .75:
+            observations[marker] = xyz
+            panel.append((marker, tag_in_base(xyz, lens, frame), optical_to_base @ rotation, error))
+    return observations, reference, panel_button_reference(panel, packet[0], lens)
 
 
 def calibrate(arm, camera, view, gap, detector):
@@ -44,7 +51,7 @@ def calibrate(arm, camera, view, gap, detector):
     for yaw in (-.08, 0., .08):
         q = np.array([yaw, 0., 0., 0., 0., 0.])
         plant.move(q)
-        observations, _ = observe(arm, camera, view, plant, detector)
+        observations, _, _ = observe(arm, camera, view, plant, detector)
         for identifier, measured in observations.items():
             if identifier in board:
                 samples.append((q, measured, board[identifier]))
@@ -74,27 +81,35 @@ def compare(arm, camera, view, gap_degrees, bias_degrees, ma600_bits):
         bias, samples = calibrate(arm, camera, view, gap, detector)
     else:
         bias = 0. if bias_degrees is None else np.deg2rad(bias_degrees)
-    for mode in ("off", "loaded", "camera", "ma600"):
+    for mode in ("off", "loaded", "camera", "camera_panel", "ma600"):
         sensor = MA600Feedback(ma600_bits) if mode == "ma600" else None
-        plant = ShoulderBacklash(arm, gap, mode in ("loaded", "camera"), bias, sensor)
+        plant = ShoulderBacklash(arm, gap, mode in ("loaded", "camera", "camera_panel"), bias, sensor)
         button = PracticeButton()
         commanded = center.copy()
         commanded[0] -= .05
         misses = 0
+        inferred = 0
         first_press_error = None
         # Match the live assist's 1 mm deadband and 45 percent correction gain.
         # The same axial increments are used in all modes.
         for step in range(61):
             pg.event.pump()
-            if mode == "camera" and (step == 0 or step % 8 == 1):
-                observations, reference = observe(arm, camera, view, plant, detector)
-                if 42 not in observations:
-                    misses += 1
-                else:
+            if mode in ("camera", "camera_panel") and (step == 0 or step % 8 == 1):
+                observations, reference, fallback = observe(arm, camera, view, plant, detector)
+                observed = None
+                deadband, gain = .001, 1.
+                if 42 in observations:
                     observed = tag_in_base(observations[42], *reference)
+                elif mode == "camera_panel" and fallback is not None:
+                    observed = fallback.target
+                    deadband, gain = fallback.lateral_deadband, fallback.correction_gain
+                    inferred += 1
+                else:
+                    misses += 1
+                if observed is not None:
                     correction = observed[1:] - commanded[1:]
-                    if np.linalg.norm(correction) > .001:
-                        commanded[1:] += .45 * correction
+                    if np.linalg.norm(correction) > deadband:
+                        commanded[1:] += .45 * gain * correction
             commanded[0] = min(BUTTON_START + .010, BUTTON_START - .05 + .001 * step)
             solved = arm.solve(commanded, plant.estimate, locked=(3, 5), position_tol=.00002)
             if not solved.converged:
@@ -115,12 +130,13 @@ def compare(arm, camera, view, gap_degrees, bias_degrees, ma600_bits):
             "mode": mode,
             "shoulder_gap_deg": gap_degrees,
             "bias_deg": round(float(np.rad2deg(plant.bias)), 4),
-            "calibration_samples": samples if mode in ("loaded", "camera") else 0,
+            "calibration_samples": samples if mode in ("loaded", "camera", "camera_panel") else 0,
             "ma600_bits": ma600_bits if sensor else None,
             "first_press_lateral_error_mm": (None if first_press_error is None
                                                else round(first_press_error, 3)),
             "final_lateral_error_mm": round(float(np.linalg.norm(actual_point[1:] - center[1:]) * 1000), 3),
             "presses": button.presses,
             "missed_button_observations": misses,
+            "inferred_button_observations": inferred,
             "flank_reversal_jump_mm": round(float(jump), 3),
         }), flush=True)

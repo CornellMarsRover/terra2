@@ -16,7 +16,7 @@ from arm_sim_assist import CLUTCH_SCALE, MAX_OBSERVATION_AGE, blend_jog, smooth_
 from arm_sim_control import JogRamp, solve_forearm_jog
 from arm_sim_contact import PracticeButton
 from arm_sim_backlash import ShoulderBacklash
-from arm_sim_ma600 import DEFAULT_MA600_BITS, MA600Feedback
+from arm_sim_ma600 import DEFAULT_MA600_BITS, MA600Channel, MA600Feedback
 from arm_sim_camera import (
     DEFAULT_CAMERA_FOV, DEFAULT_CAMERA_LINK, DEFAULT_CAMERA_RPY, DEFAULT_CAMERA_XYZ, ArmCamera,
     stop_at_panel,
@@ -27,6 +27,12 @@ MODES = ("Forearm-aligned jog", "Hold tool attitude", "Rotate tool")
 
 
 def run(args):
+    if args.reversal_benchmark:
+        from arm_sim_reversal import run as reversal
+
+        arm = Arm0596(tcp_xyz=args.tcp, tcp_rpy=np.deg2rad(args.tcp_rpy))
+        reversal(arm, args.shoulder_backlash_deg, args.ma600_bits, args.reversal_benchmark)
+        return
     from arm_sim_view import (
         ASSIST_BUTTON, CLUTCH_BUTTON, FEED_HZ, FEED_RECT, SLIDER_ROW, SLIDER_START,
         SLIDER_WIDTH, SLIDER_Y, UPRIGHT_BUTTON, VIEW, View, gl, pg,
@@ -50,7 +56,7 @@ def run(args):
             from arm_sim_camera import MARKER_SIZE
             from arm_sim_vision import VisionStream
             stream = VisionStream(*FEED_RECT[2:], camera.fov, MARKER_SIZE, args.yolo_weights,
-                                  publish_poses=args.ros)
+                                  publish_poses=args.ros, panel_fallback=not args.no_panel_fallback)
         next_frame = next_state = 0.
         if args.ros:
             from arm_sim_ros import RosBridge, rclpy
@@ -68,9 +74,14 @@ def run(args):
         observation_after = 0.
         pg.key.set_repeat(250, 70)
         bias = None if args.shoulder_bias_deg is None else np.deg2rad(args.shoulder_bias_deg)
-        feedback = MA600Feedback(args.ma600_bits) if args.joint_feedback == "ma600" else None
+        feedback = (MA600Feedback(args.ma600_bits, np.deg2rad(args.ma600_zero_error_deg),
+                                   np.deg2rad(args.ma600_zero_correction_deg))
+                    if args.joint_feedback == "ma600" else None)
+        channel = MA600Channel(args.ma600_delay_ms / 1000.) if feedback else None
         plant = ShoulderBacklash(arm, np.deg2rad(args.shoulder_backlash_deg),
-                                 args.backlash_compensation != "off", bias, feedback)
+                                 args.backlash_compensation != "off", bias, feedback, channel)
+        next_sensor = 0.
+        sensor_samples = 0
         separate_output = bool(plant.half_gap or feedback)
         q = plant.estimate
         button = PracticeButton()
@@ -78,7 +89,7 @@ def run(args):
         upright_move = None
         mode = 0
         target = None
-        status = "CAD home"
+        status = "Waiting for MA600 feedback" if channel else "CAD home"
         dragging = None
         links, point, attitude, _ = arm.forward(q)
         directions = {
@@ -87,10 +98,10 @@ def run(args):
             pg.K_PAGEUP: (2, 1), pg.K_PAGEDOWN: (2, -1),
         }
 
-        def move(goal):
+        def move(goal, jog_period=None):
             nonlocal q, observation_after, observation
             previous_flank = plant.flank(q) if plant.half_gap else 0
-            q, blocked = plant.move(goal)
+            q, blocked = plant.move(goal, jog_period)
             if plant.half_gap and plant.flank(q) != previous_flank:
                 observation_after, observation = perf_counter(), None
             return blocked
@@ -139,7 +150,8 @@ def run(args):
                 if stream:
                     stream.send(packet)
                 if ros:
-                    ros.send_image(packet[:4])
+                    fresh_pose = not channel or plant.sensing and packet[0] >= observation_after
+                    ros.send_image(packet[:4], publish_transform=fresh_pose)
 
         draw()
         if args.screenshot:
@@ -174,8 +186,25 @@ def run(args):
         tick_period = 1. / 60
         while True:
             changed = False
-            events = pg.event.get() if gamepad or stream or upright_move or ros else (pg.event.wait(), *pg.event.get())
+            events = pg.event.get() if gamepad or stream or upright_move or ros or channel else (pg.event.wait(), *pg.event.get())
             redraw = bool(events)
+            sensor_now = perf_counter()
+            if channel and sensor_now >= next_sensor:
+                next_sensor = sensor_now + tick_period
+                sensor_samples += 1
+                dropped = args.ma600_drop_every and sensor_samples % args.ma600_drop_every == 0
+                previous_q, healthy = q, plant.sensing
+                q = plant.refresh(sensor_now, received=not dropped)
+                changed = not np.array_equal(q, previous_q)
+                redraw |= changed or healthy != plant.sensing
+                if not plant.sensing:
+                    upright_move = None
+                    ramp.update(None, 0.)
+                    observation_after, observation = sensor_now, None
+                if healthy != plant.sensing:
+                    status = "Output feedback ready" if plant.sensing else "MA600 feedback stale"
+                if changed:
+                    links, point, attitude, _ = arm.forward(q)
             if ros:
                 ros.spin()
                 poses = stream.read_poses() if stream else None
@@ -311,9 +340,12 @@ def run(args):
                 if toggle:
                     clutch = not clutch
                     redraw = True
+                if channel and not plant.allow_jog(command is not None):
+                    next_status = "Release jog to resume" if plant.sensing else "MA600 feedback stale"
+                    command = None
                 redraw |= next_status != gamepad_status
                 gamepad_status = next_status
-                for _ in range(ticks):
+                for _ in range(1 if channel else ticks):
                     shaped = ramp.update(command, elapsed)
                     if shaped is None:
                         break
@@ -331,7 +363,7 @@ def run(args):
                     solution, assisted, limited = solve_forearm_jog(
                         arm, start, point, target, nudged, dt)
                     if solution is not None:
-                        blocked = move(solution.q)
+                        blocked = move(solution.q, dt)
                         status = "Panel contact" if blocked or contact else ("Assisted jog" if assisted else
                             "Reach or speed limit — reduced jog" if limited else
                             "Assist armed · manual jog" if assist else "Controller jog")
@@ -355,7 +387,8 @@ def run(args):
             button.update(actual_point)
             if ros and now >= next_state:
                 if feedback:
-                    ros.send_state(q, links, button.presses)
+                    if plant.sensing:
+                        ros.send_state(q, links, button.presses, sample_at=channel.last[0])
                 else:
                     ros.send_state(plant.actual if plant.half_gap else q, actual_links, button.presses)
                 next_state = now + 1. / 30
@@ -368,7 +401,7 @@ def run(args):
             if redraw or capture or view.pending_camera:
                 draw(bool(pg.key.get_mods() & pg.KMOD_SHIFT), capture)
                 view.present()
-            elif gamepad or stream or ros:
+            elif gamepad or stream or ros or channel:
                 view.clock.tick(60)
     finally:
         if stream:
@@ -391,6 +424,16 @@ def main():
                         help="use the motor estimate or simulated MA600 output encoders for FK and IK")
     parser.add_argument("--ma600-bits", type=int, choices=range(12, 16), default=DEFAULT_MA600_BITS,
                         help="idealized MA600 effective resolution, 13 bits by default")
+    parser.add_argument("--ma600-delay-ms", type=float, default=0., metavar="MS",
+                        help="inject transport delay into simulated output feedback")
+    parser.add_argument("--ma600-zero-error-deg", type=float, nargs=6, default=[0.] * 6,
+                        metavar="DEG", help="inject six simulated mounting zero errors, J1 through J6")
+    parser.add_argument("--ma600-zero-correction-deg", type=float, nargs=6, default=[0.] * 6,
+                        metavar="DEG", help="subtract six measured MA600 zero offsets, J1 through J6")
+    parser.add_argument("--ma600-drop-every", type=int, default=0, metavar="N",
+                        help="drop every Nth simulated output sample")
+    parser.add_argument("--reversal-benchmark", type=Path, metavar="CSV",
+                        help="log MA600 position recovery under shoulder load reversal and injected faults")
     parser.add_argument("--shoulder-backlash-deg", type=float, default=None, metavar="DEGREES",
                         help="full shoulder gearbox play in degrees, zero by default")
     parser.add_argument("--shoulder-bias-deg", type=float, metavar="DEGREES",
@@ -399,6 +442,8 @@ def main():
                         help="choose encoder-only, loaded-flank, or camera-assisted compensation")
     parser.add_argument("--backlash-benchmark", action="store_true",
                         help="compare backlash compensation and output feedback on a scripted panel approach")
+    parser.add_argument("--no-panel-fallback", action="store_true",
+                        help="require the selected practice button tag itself to remain visible")
     parser.add_argument("--vision", action="store_true", help="open the pixel-based ArUco tracking window")
     parser.add_argument("--yolo-weights", type=Path, help="local YOLO detection checkpoint (.pt or .onnx)")
     parser.add_argument("--camera-link", default=DEFAULT_CAMERA_LINK,
@@ -417,7 +462,13 @@ def main():
     parser.add_argument("--screenshot", metavar="PNG")
     args = parser.parse_args()
     if args.shoulder_backlash_deg is None:
-        args.shoulder_backlash_deg = .55 if args.backlash_benchmark else 0.
+        args.shoulder_backlash_deg = .55 if args.backlash_benchmark or args.reversal_benchmark else 0.
+    if not np.isfinite(args.ma600_delay_ms) or not 0. <= args.ma600_delay_ms <= 1000.:
+        parser.error("MA600 feedback delay must be between 0 and 1000 ms")
+    if not np.isfinite((*args.ma600_zero_error_deg, *args.ma600_zero_correction_deg)).all():
+        parser.error("MA600 zero errors and corrections must be finite")
+    if args.ma600_drop_every < 0:
+        parser.error("MA600 drop interval must be nonnegative")
     if not np.isfinite(args.shoulder_backlash_deg) or not 0. <= args.shoulder_backlash_deg <= 10.:
         parser.error("shoulder backlash must be between 0 and 10 degrees")
     if args.shoulder_bias_deg is not None and (

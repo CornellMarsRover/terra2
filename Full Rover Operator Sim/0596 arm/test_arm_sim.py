@@ -8,16 +8,17 @@ from scipy.spatial.transform import Rotation
 
 from arm_0596_ik import Arm as Reference
 from arm_sim_camera import (
-    ArmCamera, BOARD_X, BOARD_Y, BUTTON_START, BUTTON_TRAVEL, BUTTON_Z,
+    ArmCamera, BOARD_X, BOARD_Y, BOARD_Z, BUTTON_START, BUTTON_TRAVEL, BUTTON_Z,
     DEFAULT_CAMERA_LINK, stop_at_panel,
 )
 from arm_sim_assist import CLUTCH_SCALE, Observation, blend_jog
 from arm_sim_backlash import ShoulderBacklash, shoulder_output
 from arm_sim_contact import PracticeButton, guarded_motion, tool_penetration
-from arm_sim_vision import tag_in_base
+from arm_sim_vision import panel_button_reference, tag_in_base
 from arm_sim_control import JogRamp, solve_forearm_jog, stick_response
 from arm_sim_native import KERNEL, bounded_step
-from arm_sim_ma600 import MA600Feedback
+from arm_sim_ma600 import MA600Channel, MA600Feedback
+from arm_sim_reversal import replay
 from arm_sim_model import ANGLE_TOL, POSITION_TOL, URDF, Arm0596, cylindrical_jog
 
 
@@ -168,6 +169,48 @@ class ArmSimTests(unittest.TestCase):
         measured, blocked = plant.move(pose)
         self.assertFalse(blocked)
         np.testing.assert_allclose(measured, pose, atol=sensor.radians_per_count / 2)
+
+    def test_ma600_transport_preserves_sample_age_and_rejects_bad_packets(self):
+        channel = MA600Channel(.05)
+        good = np.zeros(6)
+        channel.submit(1., good)
+        self.assertIsNone(channel.read(1.049))
+        np.testing.assert_array_equal(channel.read(1.06), good)
+        channel.submit(.9, np.ones(6))
+        np.testing.assert_array_equal(channel.read(1.08), good)
+        self.assertIsNone(channel.read(1.11))
+        channel.submit(1.12, good)
+        channel.submit(1.13, np.full(6, np.nan))
+        self.assertIsNone(channel.read(1.18))
+
+    def test_ma600_fault_replays_inhibit_motion_and_wait_for_neutral(self):
+        for scenario in ("dropped", "invalid"):
+            with self.subTest(scenario=scenario):
+                rows = replay(Arm0596(), np.deg2rad(.55), 13, scenario)
+                stale = [i for i, row in enumerate(rows) if not row["sensor_fresh"]]
+                self.assertTrue(stale)
+                self.assertTrue(all(rows[i]["motor_step_deg"] == 0. for i in stale))
+                self.assertTrue(any(row["sensor_fresh"] and not row["jog_armed"]
+                                    and not row["neutral"] for row in rows[stale[-1]+1:73]))
+                self.assertEqual(rows[-1]["presses"], 1)
+
+    def test_ma600_mounting_zero_correction(self):
+        offset = np.deg2rad([0., .2, 0., 0., 0., 0.])
+        raw = MA600Feedback(13, zero_error=offset).sample(np.zeros(6))
+        corrected = MA600Feedback(13, offset, offset).sample(np.zeros(6))
+        self.assertGreater(raw[1], np.deg2rad(.15))
+        self.assertLess(abs(corrected[1]), np.deg2rad(.023))
+
+    def test_panel_tag_fallback_infers_button_and_rejects_disagreement(self):
+        frame = np.array([[0., 0., -1.], [-1., 0., 0.], [0., 1., 0.]])
+        fixed = [(12, np.array([BOARD_X - .004, BOARD_Y + .10, BOARD_Z]), frame, .10),
+                 (27, np.array([BOARD_X - .004, BOARD_Y - .10, BOARD_Z]), frame, .20)]
+        inferred = panel_button_reference(fixed, 1., np.zeros(3))
+        np.testing.assert_allclose(inferred.target, [BUTTON_START, BOARD_Y, BUTTON_Z], atol=1e-12)
+        self.assertEqual(inferred.captured_at, 1.)
+        self.assertIsNone(panel_button_reference([], 2., np.zeros(3)))
+        fixed[1][1][1] += .030
+        self.assertIsNone(panel_button_reference(fixed, 2., np.zeros(3)))
 
     def test_clutch_changes_small_jogs_by_ten_without_ik_deadband(self):
         arm = Arm0596()

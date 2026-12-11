@@ -1,6 +1,7 @@
 """ROS 2 boundary for the standalone simulator. Imported only in ROS mode."""
 
 import math
+from collections import OrderedDict
 from time import perf_counter
 
 import numpy as np
@@ -28,6 +29,7 @@ class RosBridge(Node):
         self.links = arm.links
         self.prefix = self.declare_parameter("frame_prefix", "arm0596_sim/").value
         self.jog_input = JogInput()
+        self.capture_stamps = OrderedDict()
         self.upright = False
         self.clutch = None
         self.state = self.create_publisher(JointState, "joint_states", 5)
@@ -73,10 +75,17 @@ class RosBridge(Node):
         rclpy.spin_once(self, timeout_sec=0.)
 
     def stamp(self, captured=None):
+        if captured is not None and captured in self.capture_stamps:
+            return self.capture_stamps[captured]
         elapsed = 0 if captured is None else int((perf_counter() - captured) * 1e9)
         now = max(0, self.get_clock().now().nanoseconds - elapsed)
         seconds, nanos = divmod(now, 1_000_000_000)
-        return Time(sec=seconds, nanosec=nanos)
+        message = Time(sec=seconds, nanosec=nanos)
+        if captured is not None:
+            self.capture_stamps[captured] = message
+            if len(self.capture_stamps) > 64:
+                self.capture_stamps.popitem(last=False)
+        return message
 
     def transform(self, parent, child, position, rotation, stamp):
         message = TransformStamped()
@@ -90,8 +99,8 @@ class RosBridge(Node):
             float, Rotation.from_matrix(rotation).as_quat())
         return message
 
-    def send_state(self, q, links, presses):
-        stamp = self.stamp()
+    def send_state(self, q, links, presses, sample_at=None):
+        stamp = self.stamp(sample_at)
         state = JointState()
         state.header.stamp = stamp
         state.header.frame_id = self.prefix + self.links[0]
@@ -107,7 +116,7 @@ class RosBridge(Node):
                               inverse @ child[:3, :3], stamp))
         self.tf.sendTransform(transforms)
 
-    def send_image(self, packet):
+    def send_image(self, packet, publish_transform=True):
         captured, pixels, lens, camera = packet
         stamp = self.stamp(captured)
         header = self.prefix + "camera_optical"
@@ -124,8 +133,9 @@ class RosBridge(Node):
         info.r = [1., 0., 0., 0., 1., 0., 0., 0., 1.]
         info.p = [f, 0., cx, 0., 0., f, cy, 0., 0., 0., 1., 0.]
         right, down, forward = -camera[:, 1], -camera[:, 2], camera[:, 0]
-        self.tf.sendTransform(self.transform(self.links[0], "camera_optical", lens,
-                                             np.column_stack((right, down, forward)), stamp))
+        if publish_transform:
+            self.tf.sendTransform(self.transform(self.links[0], "camera_optical", lens,
+                                                 np.column_stack((right, down, forward)), stamp))
         self.info.publish(info)
         self.image.publish(message)
 

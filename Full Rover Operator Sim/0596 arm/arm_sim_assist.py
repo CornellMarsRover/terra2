@@ -18,6 +18,8 @@ class Observation:
     target: np.ndarray
     bearing_only: bool = False
     normal: np.ndarray | None = None
+    lateral_deadband: float = .001
+    correction_gain: float = 1.
 
 
 def smooth_observation(previous, current):
@@ -63,7 +65,7 @@ def blend_jog(point, manual_target, observation, elapsed, now):
             error -= normal * (error @ normal)
 
     distance = np.linalg.norm(error)
-    if distance < .001 or manual @ error < -1e-12:
+    if distance < observation.lateral_deadband or manual @ error < -1e-12:
         return manual_target
-    step = min(.45 * manual_size, .03 * elapsed, .2 * distance)
+    step = observation.correction_gain * min(.45 * manual_size, .03 * elapsed, .2 * distance)
     return manual_target + error * (step / distance)

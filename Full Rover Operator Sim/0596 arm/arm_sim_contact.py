@@ -34,25 +34,27 @@ def panel_overlap(start, end):
     return np.where(missed, 0., np.maximum(exit - entry, 0.) * np.linalg.norm(delta, axis=1))
 
 
-def clearances(arm, q):
-    links, point, _, _ = arm.forward(q)
+def clearances(arm, q, fixture=None):
+    links, point, attitude, _ = arm.forward(q)
     # Envelope radii for the moving centerlines, pending collision CAD.
     centers = links[2:, :3, 3]
     floor = centers[:, 2] - [.05, .045, .04, .035, .02]
+    if fixture is not None:
+        return np.r_[np.maximum(-floor, 0.), max(-point[2], 0.), fixture.clearance(links, point, attitude)]
     # Leave the last tool segment to the separate TCP/button rule.
     arms = panel_overlap(centers[:3], centers[1:4])
     return np.r_[np.maximum(-floor, 0.), max(-point[2], 0.), arms, tool_penetration(point)]
 
 
-def guarded_motion(arm, start, finish):
+def guarded_motion(arm, start, finish, fixture=None):
     """Return the last valid sample on a joint-space segment, allowing retreat."""
-    initial = clearances(arm, start)
+    initial = clearances(arm, start, fixture)
     delta = finish - start
     count = max(1, int(np.ceil(np.max(np.abs(delta)) / np.deg2rad(.25))))
     previous = start
     for i in range(1, count + 1):
         sample = start + delta * (i / count)
-        penetration = clearances(arm, sample)
+        penetration = clearances(arm, sample, fixture)
         if np.any(penetration > initial + 1e-6):
             return previous, True
         previous, initial = sample, penetration

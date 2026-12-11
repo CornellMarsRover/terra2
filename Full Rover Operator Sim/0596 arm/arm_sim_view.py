@@ -33,7 +33,7 @@ FEED_HZ = 15
 
 
 class View:
-    def __init__(self, model, skeleton=False, camera=None, camera_link=4, show_camera=True):
+    def __init__(self, model, skeleton=False, camera=None, camera_link=4, show_camera=True, key_task=None, camera_size=FEED_RECT[2:]):
         pg.init()
         pg.display.set_mode((WIDTH, HEIGHT), pg.OPENGL | pg.DOUBLEBUF)
         pg.display.set_caption("Terra | 0596 Arm")
@@ -44,6 +44,8 @@ class View:
         self.panel = pg.Surface((SIDEBAR, HEIGHT))
         self.texture = self.make_texture(self.panel)
         self.camera = camera
+        self.camera_size = camera_size
+        self.key_task = key_task
         self.camera_link = camera_link
         self.show_camera = show_camera
         self.yaw_center = model.offsets[0, :2]
@@ -115,7 +117,7 @@ class View:
         self.distance = float(np.clip(self.distance * 0.90**wheel, 0.55, 4.0))
 
     def init_feed(self):
-        width, height = FEED_RECT[2:]
+        width, height = self.camera_size
         self.feed_texture = self.make_texture(pg.Surface((width, height)))
         self.feed_depth = gl.glGenRenderbuffers(1)
         gl.glBindRenderbuffer(gl.GL_RENDERBUFFER, self.feed_depth)
@@ -166,7 +168,7 @@ class View:
         return packet
 
     def capture_camera(self, stamp, lens, frame, estimated_camera):
-        width, height = FEED_RECT[2:]
+        width, height = self.camera_size
         gl.glBindFramebuffer(gl.GL_READ_FRAMEBUFFER, self.feed_fbo)
         try:
             if self.feed_pbo:
@@ -196,15 +198,14 @@ class View:
             raise RuntimeError("Camera GPU readback failed")
         gl.glBindBuffer(gl.GL_PIXEL_PACK_BUFFER, self.feed_pbo)
         try:
-            width, height = FEED_RECT[2:]
+            width, height = self.camera_size
             raw = gl.glGetBufferSubData(gl.GL_PIXEL_PACK_BUFFER, 0, width * height * 3)
         finally:
             gl.glBindBuffer(gl.GL_PIXEL_PACK_BUFFER, 0)
         return self.camera_packet(raw, stamp, lens, frame, estimated_camera)
 
-    @staticmethod
-    def camera_packet(raw, stamp, lens, frame, estimated_camera):
-        width, height = FEED_RECT[2:]
+    def camera_packet(self, raw, stamp, lens, frame, estimated_camera):
+        width, height = self.camera_size
         pixels = np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 3)[::-1].tobytes()
         packet = stamp, pixels, lens, frame
         return packet if estimated_camera is None else (*packet, estimated_camera)
@@ -225,7 +226,7 @@ class View:
         gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, self.feed_fbo)
         try:
             gl.glClear(gl.GL_COLOR_BUFFER_BIT | gl.GL_DEPTH_BUFFER_BIT)
-            self.set_view((0, 0, *FEED_RECT[2:]), self.camera.fov, lens, lens + forward, up)
+            self.set_view((0, 0, *self.camera_size), self.camera.fov, lens, lens + forward, up)
             self.draw_world(links, point, (lens, forward))
         finally:
             gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, 0)
@@ -234,7 +235,12 @@ class View:
 
     def draw_world(self, links, point, camera=None):
         gl.glLightfv(gl.GL_LIGHT0, gl.GL_POSITION, (-0.3, -0.7, 1.6, 0))
-        self.draw_board(point)
+        if self.key_task:
+            from arm_sim_key_view import draw_key_task
+
+            draw_key_task(self.key_task)
+        else:
+            self.draw_board(point)
         gl.glBegin(gl.GL_LINES)
         for i in range(-12, 13):
             grid = i / 10
@@ -364,8 +370,11 @@ class View:
 
     def draw_panel(self, angles, point, rpy, mode, step, status, gamepad_status="",
                    clutch=False, assist=False, target_label="", moving_upright=False, presses=0, shoulder_readout=""):
+        task = self.key_task
+        score = () if task is None else (task.grasped, task.extracted, task.seated, task.turned,
+                                          task.insertion_attempts, task.held)
         key = (tuple(angles.round(1)), tuple(point.round(4)), tuple(rpy.round(1)), mode,
-               step, status, gamepad_status, clutch, assist, target_label, moving_upright, presses, shoulder_readout)
+               step, status, gamepad_status, clutch, assist, target_label, moving_upright, presses, shoulder_readout, score)
         now = perf_counter()
         feedback_changed = self.panel_key is None or key[3:] != self.panel_key[3:]
         if feedback_changed or key != self.panel_key and now >= self.panel_next:
@@ -374,10 +383,12 @@ class View:
             self.panel.fill(PANEL)
             label = self.label
             label("CORNELL MARS ROVER", 24, 24, MUTED)
-            label("0596 Arm", 24, 42, INK, self.heading)
+            label("Key Transfer" if task else "0596 Arm", 24, 42, INK, self.heading)
             for box, enabled, title in (
                 (CLUTCH_BUTTON, clutch, "Clutch 10× (R1)" if clutch else "Clutch off (R1)"),
-                (ASSIST_BUTTON, assist, "Assist on (V)" if assist else "Assist off (V)"),
+                (ASSIST_BUTTON, task.held if task else assist,
+                 "Release key (G)" if task and task.held else "Grasp key (G)" if task else
+                 "Assist on (V)" if assist else "Assist off (V)"),
             ):
                 pg.draw.rect(self.panel, TEAL if enabled else (213, 221, 214), box, border_radius=4)
                 label(title, box[0] + 9, box[1] + 1, PANEL if enabled else INK)
@@ -411,19 +422,33 @@ class View:
                 label(select_status, 24, 478, TEAL)
             else:
                 label(f"{mode}  ·  {step}{' / 10' if clutch else ''}", 24, 478, TEAL)
-            label("← → X    ↑ ↓ Y    PgUp / PgDn Z", 24, 505)
-            label("Tab pose mode    Shift finer    Home CAD zero", 24, 529)
-            if gamepad_status:
-                label("Left stick   ← → θ orbit   ↑ ↓ height", 24, 553)
-                label("Right stick  ← → J4 roll   ↑ ↓ radius", 24, 575)
-                label(gamepad_status, 24, 605, TEAL)
+            if task:
+                stages = "   ".join(f"{label_name} {'✓' if done else '○'}" for label_name, done in
+                                    zip(("Grip", "Pull", "Seat", "Turn"), score[:4], strict=True))
+                label(stages, 24, 505, TEAL)
+                if gamepad_status:
+                    label("L stick lateral / height    R stick depth / roll", 24, 529)
+                    label("Cross grip    R1 clutch    R reset", 24, 553)
+                    label(gamepad_status, 24, 602, TEAL)
+                else:
+                    label("Arrows lateral / height    PgUp / PgDn depth", 24, 529)
+                    label("Q/E roll    G grip    Shift finer    R reset", 24, 553)
+                label(f"Insertions {task.insertion_attempts}    C camera feed", 24, 576, MUTED)
                 label(status, 24, 629, INK)
             else:
-                label("Right drag orbit    Scroll zoom", 24, 553)
-                label(status, 24, 590, INK)
-            if self.camera:
-                caption = shoulder_readout or "C toggles feed"
-                label(f"{caption}   ·   Presses {presses}", 24, 572 if not gamepad_status else 589, MUTED)
+                label("← → X    ↑ ↓ Y    PgUp / PgDn Z", 24, 505)
+                label("Tab pose mode    Shift finer    Home CAD zero", 24, 529)
+                if gamepad_status:
+                    label("Left stick   ← → θ orbit   ↑ ↓ height", 24, 553)
+                    label("Right stick  ← → J4 roll   ↑ ↓ radius", 24, 575)
+                    label(gamepad_status, 24, 605, TEAL)
+                    label(status, 24, 629, INK)
+                else:
+                    label("Right drag orbit    Scroll zoom", 24, 553)
+                    label(status, 24, 590, INK)
+                if self.camera:
+                    caption = shoulder_readout or "C toggles feed"
+                    label(f"{caption}   ·   Presses {presses}", 24, 572 if not gamepad_status else 589, MUTED)
             gl.glBindTexture(gl.GL_TEXTURE_2D, self.texture)
             gl.glTexSubImage2D(
                 gl.GL_TEXTURE_2D, 0, 0, 0, SIDEBAR, HEIGHT, gl.GL_RGBA,

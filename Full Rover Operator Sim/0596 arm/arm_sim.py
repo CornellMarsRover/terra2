@@ -16,9 +16,10 @@ from arm_sim_assist import CLUTCH_SCALE, MAX_OBSERVATION_AGE, blend_jog, smooth_
 from arm_sim_control import JogRamp, solve_forearm_jog
 from arm_sim_contact import PracticeButton
 from arm_sim_backlash import ShoulderBacklash
+from arm_sim_key import KeyFixture, KeyTask, solve_key_jog
 from arm_sim_ma600 import DEFAULT_MA600_BITS, MA600Channel, MA600Feedback
 from arm_sim_camera import (
-    DEFAULT_CAMERA_FOV, DEFAULT_CAMERA_LINK, DEFAULT_CAMERA_RPY, DEFAULT_CAMERA_XYZ, ArmCamera,
+    DEFAULT_CAMERA_FOV, DEFAULT_CAMERA_LINK, DEFAULT_CAMERA_RPY, DEFAULT_CAMERA_XYZ, MARKER_SIZE, ArmCamera,
     stop_at_panel,
 )
 
@@ -27,6 +28,19 @@ MODES = ("Forearm-aligned jog", "Hold tool attitude", "Rotate tool")
 
 
 def run(args):
+    if args.key_replay:
+        from arm_sim_key_trace import replay
+
+        result = replay(args.key_replay)
+        print(json.dumps(result))
+        if not result["matches_recording"]:
+            raise RuntimeError("Key replay score differs from the recording")
+        return
+    if args.key_benchmark:
+        from arm_sim_key_trial import run as key_benchmark
+
+        key_benchmark(Arm0596(tcp_xyz=args.tcp, tcp_rpy=np.deg2rad(args.tcp_rpy)), key_fixture(args))
+        return
     if args.reversal_benchmark:
         from arm_sim_reversal import run as reversal
 
@@ -43,25 +57,33 @@ def run(args):
     camera = ArmCamera(args.camera_xyz, args.camera_rpy, args.camera_vfov)
     if args.vision:
         os.environ.setdefault("SDL_VIDEO_WINDOW_POS", "12,70")
+    task = KeyTask(key_fixture(args), grasp_shift=args.key_grasp_error_mm / 1000.,
+                   blocked=args.key_blocked) if args.key_task or args.key_camera_benchmark else None
+    camera_size = (args.key_camera_width, args.key_camera_width * 3 // 4) if task else FEED_RECT[2:]
+    recording = [] if args.key_record else None
     view = View(arm, args.skeleton, camera=camera, camera_link=arm.links.index(args.camera_link),
-                show_camera=not args.no_wrist_camera)
+                show_camera=not args.no_wrist_camera, key_task=task, camera_size=camera_size)
     stream = ros = None
     try:
+        if args.key_camera_benchmark:
+            from arm_sim_key_camera_trial import run as key_vision_benchmark
+
+            key_vision_benchmark(arm, view, task)
+            return
         if args.backlash_benchmark:
             from arm_sim_backlash_trial import compare
 
             compare(arm, camera, view, args.shoulder_backlash_deg, args.shoulder_bias_deg, args.ma600_bits)
             return
         if args.vision:
-            from arm_sim_camera import MARKER_SIZE
             from arm_sim_vision import VisionStream
-            stream = VisionStream(*FEED_RECT[2:], camera.fov, MARKER_SIZE, args.yolo_weights,
-                                  publish_poses=args.ros, panel_fallback=not args.no_panel_fallback)
+            stream = VisionStream(*camera_size, camera.fov, .01 if task else MARKER_SIZE, args.yolo_weights,
+                                  publish_poses=args.ros, panel_fallback=not task and not args.no_panel_fallback)
         next_frame = next_state = 0.
         if args.ros:
             from arm_sim_ros import RosBridge, rclpy
             rclpy.init(args=[])
-            ros = RosBridge(*FEED_RECT[2:], camera, arm)
+            ros = RosBridge(*camera_size, camera, arm, tag_size=.01 if task else MARKER_SIZE)
         gamepad = None
         if args.ps4:
             from arm_sim_gamepad import Gamepad
@@ -69,7 +91,7 @@ def run(args):
         gamepad_status = ""
         ramp = JogRamp()
         clutch = False
-        assist = args.backlash_compensation == "camera"
+        assist = args.backlash_compensation == "camera" and not task
         observation = None
         observation_after = 0.
         pg.key.set_repeat(250, 70)
@@ -79,7 +101,7 @@ def run(args):
                     if args.joint_feedback == "ma600" else None)
         channel = MA600Channel(args.ma600_delay_ms / 1000.) if feedback else None
         plant = ShoulderBacklash(arm, np.deg2rad(args.shoulder_backlash_deg),
-                                 args.backlash_compensation != "off", bias, feedback, channel)
+                                 args.backlash_compensation != "off", bias, feedback, channel, task)
         next_sensor = 0.
         sensor_samples = 0
         separate_output = bool(plant.half_gap or feedback)
@@ -89,22 +111,51 @@ def run(args):
         upright_move = None
         mode = 0
         target = None
-        status = "Waiting for MA600 feedback" if channel else "CAD home"
+        status = "Waiting for MA600 feedback" if channel else task.status if task else "CAD home"
         dragging = None
+        grip_key_held = False
         links, point, attitude, _ = arm.forward(q)
+        if task:
+            task.update(point, attitude)
         directions = {
             pg.K_RIGHT: (0, 1), pg.K_LEFT: (0, -1),
             pg.K_UP: (1, 1), pg.K_DOWN: (1, -1),
             pg.K_PAGEUP: (2, 1), pg.K_PAGEDOWN: (2, -1),
         }
 
-        def move(goal, jog_period=None):
+        def record(kind, **value):
+            if recording is not None:
+                recording.append({"type": kind, "time_s": perf_counter() - started, **value})
+
+        def move(goal, jog_period=None, record_joint=True):
             nonlocal q, observation_after, observation
+            if recording is not None and record_joint:
+                record("joint", q=goal.tolist())
             previous_flank = plant.flank(q) if plant.half_gap else 0
             q, blocked = plant.move(goal, jog_period)
+            if task:
+                _, actual_point, actual_attitude, _ = arm.forward(plant.actual)
+                task.update(actual_point, actual_attitude)
             if plant.half_gap and plant.flank(q) != previous_flank:
                 observation_after, observation = perf_counter(), None
             return blocked
+
+        def jog_key(translation, roll, period=None):
+            nonlocal target
+            record("jog", translation=translation.tolist(), roll=float(roll))
+            _, current_point, attitude, _ = arm.forward(q)
+            target, orientation = task.jog_goal(current_point, attitude, translation, roll)
+            goal = solve_key_jog(arm, q, target, orientation)
+            if goal is None:
+                return "Pose out of reach"
+            blocked = move(goal, period, record_joint=False)
+            return "Contact — back out to retry" if blocked and not task.at_destination else task.status
+
+        def grip_key():
+            if plant.sensing:
+                record("grip")
+                _, actual_point, actual_attitude, _ = arm.forward(plant.actual)
+                task.toggle_grip(actual_point, actual_attitude)
 
         def start_upright():
             delta, duration = arm.joint_move(q, upright)
@@ -122,6 +173,8 @@ def run(args):
                 simplefilter("ignore", UserWarning)  # Euler readout at gimbal lock.
                 rpy = Rotation.from_matrix(attitude).as_euler("xyz", degrees=True)
             step = ("0.25°" if fine else "2°") if mode == 2 else ("1 mm" if fine else "5 mm")
+            if task:
+                step = "0.5 mm / 1°" if fine else "3 mm / 5°"
             camera_reference = None
             actual_links, actual_point, actual_attitude = links, point, attitude
             if separate_output and not args.render_benchmark:
@@ -139,7 +192,8 @@ def run(args):
                 else:
                     output = arm.display_angles(plant.actual)[1]
                     shoulder_readout = f"J2 enc {encoder:+.2f}°  out {output:+.2f}°"
-            view.draw_panel(arm.display_angles(q), point, rpy, MODES[mode], step, status,
+            view.draw_panel(arm.display_angles(q), point, rpy, "Lock-relative jog" if task else MODES[mode],
+                            step, status,
                             gamepad_status, clutch, assist, label, upright_move is not None,
                             button.presses, shoulder_readout)
             if packet is not None:
@@ -229,6 +283,10 @@ def run(args):
             for event in events:
                 if event.type == pg.QUIT or (event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE):
                     return
+                if event.type == pg.KEYUP and event.key == pg.K_g:
+                    grip_key_held = False
+                if event.type == pg.WINDOWFOCUSLOST:
+                    grip_key_held = False
                 if event.type in (pg.WINDOWFOCUSLOST, pg.MOUSEBUTTONUP):
                     dragging = None
                     if event.type == pg.WINDOWFOCUSLOST and upright_move:
@@ -253,6 +311,10 @@ def run(args):
                         clutch = not clutch
                         continue
                     if pg.Rect(ASSIST_BUTTON).collidepoint(x - VIEW, y):
+                        if task:
+                            grip_key()
+                            status = task.status
+                            continue
                         assist = not assist if stream else False
                         if not stream:
                             status = "Launch with --vision for target assist"
@@ -273,12 +335,34 @@ def run(args):
                         upright_move = None
                         blocked = move(np.zeros(6))
                         changed, target, status = True, None, "Contact limit" if blocked else "CAD home"
-                    elif event.key == pg.K_TAB:
+                    elif task and event.key == pg.K_r:
+                        record("reset")
+                        task.reset()
+                        blocked = move(np.zeros(6))
+                        changed, target, status = True, None, "Contact limit" if blocked else task.status
+                    elif task and event.key == pg.K_g and not grip_key_held:
+                        grip_key_held = True
+                        grip_key()
+                        status = task.status
+                    elif task and (event.key in directions or event.key in (pg.K_q, pg.K_e)):
+                        upright_move = None
+                        fine = bool(event.mod & pg.KMOD_SHIFT)
+                        scale = CLUTCH_SCALE if clutch else 1.
+                        translation = np.zeros(3)
+                        roll = 0.
+                        if event.key in directions:
+                            axis, sign = directions[event.key]
+                            translation[(1, 2, 0)[axis]] = sign * (.0005 if fine else .003) * scale
+                        else:
+                            roll = np.deg2rad(1. if fine else 5.) * scale * (1 if event.key == pg.K_e else -1)
+                        status = jog_key(translation, roll)
+                        changed = True
+                    elif event.key == pg.K_TAB and not task:
                         mode = (mode + 1) % len(MODES)
                         target, status = None, ""
                     elif event.key == pg.K_c:
                         view.show_camera = not view.show_camera
-                    elif event.key == pg.K_v:
+                    elif event.key == pg.K_v and not task:
                         assist = not assist if stream else False
                     elif event.key in directions:
                         upright_move = None
@@ -333,7 +417,12 @@ def run(args):
                     next_tick = now + tick_period
                 elapsed = tick_period
                 if gamepad:
-                    next_status, command, toggle = gamepad.read(pg.key.get_focused())
+                    focused = pg.key.get_focused()
+                    next_status, command, toggle = gamepad.read(focused)
+                    if task and gamepad.grip_pressed(focused):
+                        grip_key()
+                        status = task.status
+                        redraw = True
                 else:
                     command = ros.read()
                     next_status, toggle = "ROS 2 jog" if command else "ROS 2 jog idle", False
@@ -352,6 +441,14 @@ def run(args):
                     upright_move = None
                     jog, forearm_roll = shaped
                     dt = elapsed * (CLUTCH_SCALE if clutch else 1.)
+                    if task:
+                        translation = np.asarray(jog, dtype=float).copy()
+                        if gamepad:
+                            translation[1] *= -1.  # Left stick right moves toward panel-right.
+                        status = jog_key(translation * .065 * dt, forearm_roll * np.deg2rad(60.) * dt, dt)
+                        links, point, attitude, _ = arm.forward(q)
+                        redraw = True
+                        continue
                     pivot = arm.offsets[0, :2]
                     manual = cylindrical_jog(point, pivot, jog, dt)
                     target = stop_at_panel(point, manual)
@@ -409,6 +506,18 @@ def run(args):
         if ros:
             ros.close()
         view.close()
+        if recording is not None:
+            from arm_sim_key_trace import save
+
+            save(args.key_record, task, recording, args.tcp, args.tcp_rpy)
+
+
+def key_fixture(args):
+    return KeyFixture(panel_x=args.key_panel_x_mm / 1000.,
+                      destination_yz=(-.025 + args.key_spacing_mm / 1000., .63),
+                      depth=args.key_depth_mm / 1000., radial_clearance=args.key_clearance_mm / 1000.,
+                      destination_clock=np.deg2rad(args.key_clock_deg),
+                      turn_angle=np.deg2rad(args.key_turn_deg))
 
 
 def main():
@@ -444,6 +553,22 @@ def main():
                         help="compare backlash compensation and output feedback on a scripted panel approach")
     parser.add_argument("--no-panel-fallback", action="store_true",
                         help="require the selected practice button tag itself to remain visible")
+    key_modes = parser.add_mutually_exclusive_group()
+    key_modes.add_argument("--key-task", action="store_true", help="train a virtual two-lock key transfer")
+    key_modes.add_argument("--key-benchmark", action="store_true", help="check transfer and key-task failures")
+    key_modes.add_argument("--key-camera-benchmark", action="store_true", help="measure rendered tag tracking")
+    parser.add_argument("--key-closeup", action="store_true", help="test a virtual close-up wrist camera")
+    parser.add_argument("--key-camera-width", choices=(320, 640), type=int, default=320)
+    parser.add_argument("--key-record", type=Path, metavar="JSON", help="record key-task inputs to JSON")
+    key_modes.add_argument("--key-replay", type=Path, metavar="JSON", help="replay recorded key-task inputs")
+    parser.add_argument("--key-panel-x-mm", type=float, default=590.)
+    parser.add_argument("--key-spacing-mm", type=float, default=170.)
+    parser.add_argument("--key-clock-deg", type=float, default=30.)
+    parser.add_argument("--key-turn-deg", type=float, default=75.)
+    parser.add_argument("--key-depth-mm", type=float, default=14.)
+    parser.add_argument("--key-clearance-mm", type=float, default=3.)
+    parser.add_argument("--key-grasp-error-mm", type=float, default=0.)
+    parser.add_argument("--key-blocked", action="store_true", help="block the destination short of seating")
     parser.add_argument("--vision", action="store_true", help="open the pixel-based ArUco tracking window")
     parser.add_argument("--yolo-weights", type=Path, help="local YOLO detection checkpoint (.pt or .onnx)")
     parser.add_argument("--camera-link", default=DEFAULT_CAMERA_LINK,
@@ -461,6 +586,24 @@ def main():
     parser.add_argument("--render-benchmark", type=int, metavar="FRAMES")
     parser.add_argument("--screenshot", metavar="PNG")
     args = parser.parse_args()
+    if not np.isfinite((args.key_clock_deg, args.key_turn_deg, args.key_depth_mm,
+                        args.key_clearance_mm, args.key_grasp_error_mm, args.key_panel_x_mm,
+                        args.key_spacing_mm)).all():
+        parser.error("key fixture settings must be finite")
+    if not (3. <= args.key_depth_mm <= 30. and .2 <= args.key_clearance_mm <= 10.
+            and 10. <= abs(args.key_turn_deg) <= 165. and abs(args.key_grasp_error_mm) <= 25.
+            and 530. <= args.key_panel_x_mm <= 670. and 75. <= args.key_spacing_mm <= 230.):
+        parser.error("key fixture settings are outside the supported practice range")
+    if args.key_closeup:
+        if not (args.key_task or args.key_camera_benchmark):
+            parser.error("--key-closeup requires --key-task or --key-camera-benchmark")
+        args.camera_link = "wrist_flange"
+        args.camera_xyz = (.008, .0, .048)
+        args.camera_rpy = (0., 12., 0.)
+        args.camera_vfov = 58.
+    if args.key_record and (not args.key_task or args.joint_feedback != "motor"
+                            or args.shoulder_backlash_deg or args.ros):
+        parser.error("key recording currently requires --key-task with default motor feedback and no ROS")
     if args.shoulder_backlash_deg is None:
         args.shoulder_backlash_deg = .55 if args.backlash_benchmark or args.reversal_benchmark else 0.
     if not np.isfinite(args.ma600_delay_ms) or not 0. <= args.ma600_delay_ms <= 1000.:

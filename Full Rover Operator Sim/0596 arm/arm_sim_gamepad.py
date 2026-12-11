@@ -12,6 +12,7 @@ class Gamepad:
         self.device = None
         self.armed = False
         self.right_bumper = False
+        self.grip_button = True
         self.find()
 
     def find(self):
@@ -25,6 +26,15 @@ class Gamepad:
             if controller.is_controller(index):
                 self.device = controller.Controller(index)
                 break
+
+    def grip_pressed(self, focused):
+        if not focused or not self.armed or self.device is None or not self.device.attached():
+            self.grip_button = True
+            return False
+        pressed = bool(self.device.get_button(pg.CONTROLLER_BUTTON_A))
+        rising = pressed and not self.grip_button
+        self.grip_button = pressed
+        return rising
 
     @staticmethod
     def deadzone(raw):

@@ -1,0 +1,58 @@
+"""Measure visible practice-lock tags from actual rendered arm-camera pixels."""
+
+import json
+from time import perf_counter
+
+import cv2
+import numpy as np
+
+from arm_sim_key import lock_markers, solve_key_jog
+from arm_sim_view import pg
+from arm_sim_vision import TagDetector, tag_in_base
+
+
+def run(arm, view, task):
+    width, height = view.camera_size
+    detector = TagDetector(width, height, view.camera.fov, .01)
+    truth = {identifier: center + [-.0002, 0., 0.]
+             for destination in (False, True) for identifier, center in lock_markers(task.fixture, destination)}
+    offset_poses = ((0., -.07, .015), (0., .025, .08), (.045, .075, .055))
+    for dx, dy, dz in offset_poses:
+        target = task.fixture.panel_center + [-.11 + dx, dy, dz]
+        q = solve_key_jog(arm, np.zeros(6), target, np.eye(3))
+        if q is None:
+            raise RuntimeError("Camera benchmark pose out of reach")
+        links, point, attitude, _ = arm.forward(q)
+        task.update(point, attitude)
+        packet = view.draw_scene(links, point, attitude, None, capture=True)
+        deadline = perf_counter() + 2.
+        while packet is None and perf_counter() < deadline:
+            pg.event.pump()
+            view.present(cap=120)
+            packet = view.poll_camera()
+        if packet is None:
+            raise RuntimeError("Camera benchmark got no frame")
+        _, pixels, lens, frame = packet
+        image = np.frombuffer(pixels, np.uint8).reshape(height, width, 3)
+        gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+        blur = cv2.GaussianBlur(gray, (5, 5), 1.2)
+        masked = gray.copy()
+        masked[height//2:, :width//2] = 100
+        optical_to_base = frame[:, [1, 2, 0]] * [-1., -1., 1.]
+        for name, test_image in (("clean", gray), ("blur", blur), ("occluded", masked)):
+            detections = detector.detect(test_image, include_rotation=True)
+            position_errors, roll_errors, ids = [], [], []
+            for identifier, _, position, _, orientation in detections:
+                if identifier in truth:
+                    ids.append(identifier)
+                    observed = tag_in_base(position, lens, frame)
+                    position_errors.append(1000 * np.linalg.norm(observed - truth[identifier]))
+                    up = (optical_to_base @ orientation)[:, 1]
+                    roll_errors.append(abs(np.rad2deg(np.arctan2(up[1], up[2]))))
+            print(json.dumps({
+                "resolution": [width, height], "condition": name,
+                "range_mm": round(float(1000 * np.linalg.norm(task.fixture.panel_center - lens)), 1),
+                "lock_tags": ids,
+                "position_p95_mm": round(float(np.percentile(position_errors, 95)), 2) if ids else None,
+                "roll_p95_deg": round(float(np.percentile(roll_errors, 95)), 2) if ids else None,
+            }), flush=True)

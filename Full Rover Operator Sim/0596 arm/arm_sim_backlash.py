@@ -16,8 +16,9 @@ def shoulder_output(encoder, previous, half_gap, flank):
 
 
 class ShoulderBacklash:
-    def __init__(self, arm, gap_rad=0., compensation=False, calibrated_bias=None, feedback=None, channel=None):
+    def __init__(self, arm, gap_rad=0., compensation=False, calibrated_bias=None, feedback=None, channel=None, fixture=None):
         self.arm = arm
+        self.fixture = fixture
         self.feedback = feedback
         self.channel = channel
         self.sensing = channel is None
@@ -105,7 +106,7 @@ class ShoulderBacklash:
             raise ValueError("Load flank must be -1, 0, or 1")
         self.load_override = flank
         physical = self.preview(self.estimate)
-        reached, _ = guarded_motion(self.arm, self.actual, physical)
+        reached, _ = guarded_motion(self.arm, self.actual, physical, self.fixture)
         self.accept(self.estimate, reached)
 
     def limit_takeup(self, goal, dt):
@@ -132,7 +133,7 @@ class ShoulderBacklash:
         if self.channel is not None and jog_period is not None:
             goal = self.limit_takeup(goal, jog_period)
         actual = self.preview(goal)
-        reached, blocked = guarded_motion(self.arm, self.actual, actual)
+        reached, blocked = guarded_motion(self.arm, self.actual, actual, self.fixture)
         if not blocked:
             self.accept(goal, actual)
         elif not self.half_gap and not self.feedback:
@@ -146,7 +147,7 @@ class ShoulderBacklash:
                 fraction = (low + high) / 2
                 estimate = start + fraction * delta
                 trial = self.preview(estimate)
-                _, contact = guarded_motion(self.arm, self.actual, trial)
+                _, contact = guarded_motion(self.arm, self.actual, trial, self.fixture)
                 if contact:
                     high = fraction
                 else:

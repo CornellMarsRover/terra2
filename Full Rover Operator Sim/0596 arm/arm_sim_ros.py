@@ -22,9 +22,10 @@ from arm_sim_model import JOG_AZIMUTH_SPEED, JOG_LINEAR_SPEED
 
 
 class RosBridge(Node):
-    def __init__(self, width, height, camera, arm):
+    def __init__(self, width, height, camera, arm, tag_size=.075):
         super().__init__("desktop", namespace="arm0596_sim")
         self.width, self.height = width, height
+        self.tag_size = tag_size
         self.focal = height / (2 * math.tan(math.radians(camera.fov) / 2))
         self.links = arm.links
         self.prefix = self.declare_parameter("frame_prefix", "arm0596_sim/").value
@@ -152,7 +153,7 @@ class RosBridge(Node):
             marker.pose.position.x, marker.pose.position.y, marker.pose.position.z = map(float, position)
             marker.pose.orientation.x, marker.pose.orientation.y, marker.pose.orientation.z, marker.pose.orientation.w = map(
                 float, Rotation.from_matrix(rotation).as_quat())
-            marker.scale.x, marker.scale.y, marker.scale.z = .075, .075, .002
+            marker.scale.x, marker.scale.y, marker.scale.z = self.tag_size, self.tag_size, .002
             marker.color.r, marker.color.g, marker.color.b, marker.color.a = .2, .9, .6, .9
             marker.lifetime = Duration(nanosec=350_000_000)
             markers.append(marker)

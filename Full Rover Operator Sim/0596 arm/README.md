@@ -39,6 +39,53 @@ python arm_sim.py --render-benchmark 240
 
 The render benchmark drives moving CAD views at the default 1100×660 resolution and reports elapsed time to the first frame, uncapped average FPS, and p95 frame time.
 
+## Practice a two-lock key transfer
+
+```sh
+python arm_sim.py --key-task
+python arm_sim.py --key-task --ps4 --vision --key-camera-width 640
+```
+
+The blue bar marks the source. Grasp its key, withdraw it straight out, carry
+it to the amber destination, align the slot, seat the key, and turn. The
+destination bar turns green when the fixture scores a turn. The panel tracks
+grasp, extraction, seating, turning, and insertion attempts.
+
+| Action | Keyboard | PS4 |
+| --- | --- | --- |
+| Lateral and vertical | Arrows | Left stick |
+| In and out | Page Up / Page Down | Right stick up / down |
+| Roll around the key shaft | Q / E | Right stick left / right |
+| Grasp or release | G | Cross |
+| Precision | Shift or the Clutch button | R1 |
+| Reset trial and return arm toward home | R | Keyboard R |
+
+Use `--key-panel-x-mm`, `--key-spacing-mm`, `--key-depth-mm`,
+`--key-clearance-mm`, `--key-clock-deg`, and `--key-turn-deg` to vary the
+fixture. All dimensions and contact thresholds except the 10 mm marker size
+are practice assumptions. Turning is scored on the destination lock and
+requires full seating. If a move is blocked, retreat first. Use
+`--key-grasp-error-mm 8` to shift the key after extraction or `--key-blocked`
+to obstruct full seating.
+
+```sh
+python arm_sim.py --key-benchmark
+python arm_sim.py --key-camera-benchmark
+python arm_sim.py --key-camera-benchmark --key-closeup --key-camera-width 640
+python arm_sim.py --key-task --key-record trial.json
+python arm_sim.py --key-replay trial.json
+```
+
+The first benchmark drives the kinematics through three starts and three
+rejected insertions with recovery. The camera benchmark uses rendered pixels
+and compares decoded lock-tag positions and roll under blur and occlusion.
+Use `--key-closeup` to test a provisional wrist-mounted camera. The CAD-mounted
+camera remains the normal setting. Keep the camera errors separate from the
+simulated lock clearance. The recorder
+saves lock-relative moves and jaw actions for repeatable replay with default
+motor feedback. The fixture uses a kinematic grasp and contact envelope.
+Extraction and turn success in the scene are simulation results.
+
 ## Test shoulder backlash
 
 Enable a 0.55° full gearbox gap and the loaded-flank and camera compensation:

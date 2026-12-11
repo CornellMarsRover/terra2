@@ -5,6 +5,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from arm_sim_assist import MAX_OBSERVATION_AGE
+
 
 @dataclass(frozen=True)
 class KeyFixture:
@@ -27,10 +29,27 @@ class KeyFixture:
         return (self.lock(False) + self.lock(True)) / 2
 
 
+def lock_tag_ids(destination):
+    start = 4 * destination
+    return range(start, start + 4)
+
+
 def lock_markers(fixture, destination):
     center = fixture.lock(destination)
-    for i, (y, z) in enumerate(((-.029, .029), (.029, .029), (-.029, -.029), (.029, -.029))):
-        yield i + 4 * destination, center + [.001, y, z]
+    offsets = ((-.029, .029), (.029, .029), (-.029, -.029), (.029, -.029))
+    for identifier, (y, z) in zip(lock_tag_ids(destination), offsets, strict=True):
+        yield identifier, center + [.001, y, z]
+
+
+def lock_tag_cue(destination, sample, now, not_before=0.):
+    label = "Destination tags" if destination else "Source tags"
+    if sample is None:
+        return f"{label}: waiting for frame"
+    captured_at, poses = sample
+    if captured_at < not_before or not 0. <= now - captured_at <= MAX_OBSERVATION_AGE:
+        return f"{label}: no fresh frame"
+    count = len({pose[0] for pose in poses if pose[0] in lock_tag_ids(destination)})
+    return f"{label}: {count} visible" if count else f"{label}: none visible"
 
 
 def wrap(angle):

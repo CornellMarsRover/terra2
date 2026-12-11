@@ -28,9 +28,9 @@ FPS_CAP = 60
 CLUTCH_BUTTON = (24, 76, 130, 23)
 ASSIST_BUTTON = (162, 76, 142, 23)
 UPRIGHT_BUTTON = (24, 452, 280, 23)
-KEY_APPROACH_BUTTON = (24, 598, 96, 23)
-KEY_RETRACT_BUTTON = (125, 598, 94, 23)
-KEY_INSERT_BUTTON = (224, 598, 80, 23)
+KEY_APPROACH_BUTTON = (24, 596, 96, 23)
+KEY_RETRACT_BUTTON = (125, 596, 94, 23)
+KEY_INSERT_BUTTON = (224, 596, 80, 23)
 FEED_RECT = (16, 16, 320, 240)
 FEED_HZ = 15
 
@@ -372,12 +372,12 @@ class View:
         gl.glLineWidth(1)
 
     def draw_panel(self, angles, point, rpy, mode, step, status, gamepad_status="",
-                   clutch=False, assist=False, target_label="", moving_upright=False, presses=0, shoulder_readout=""):
+                   clutch=False, assist=False, target_label="", moving_upright=False, presses=0, shoulder_readout="", key_tag_cue=""):
         task = self.key_task
         score = () if task is None else (task.grasped, task.extracted, task.seated, task.turned,
                                           task.insertion_attempts, task.held)
         key = (tuple(angles.round(1)), tuple(point.round(4)), tuple(rpy.round(1)), mode,
-               step, status, gamepad_status, clutch, assist, target_label, moving_upright, presses, shoulder_readout, score)
+               step, status, gamepad_status, clutch, assist, target_label, moving_upright, presses, shoulder_readout, score, key_tag_cue)
         now = perf_counter()
         feedback_changed = self.panel_key is None or key[3:] != self.panel_key[3:]
         if feedback_changed or key != self.panel_key and now >= self.panel_next:
@@ -446,7 +446,8 @@ class View:
                 ):
                     pg.draw.rect(self.panel, TEAL if enabled else (213, 221, 214), box, border_radius=4)
                     label(title, box[0] + 5, box[1] + 1, PANEL if enabled else INK)
-                label(status, 24, 629, INK)
+                label(status, 24, 620, INK)
+                label(key_tag_cue, 24, 640, MUTED)
             else:
                 label("← → X    ↑ ↓ Y    PgUp / PgDn Z", 24, 505)
                 label("Tab pose mode    Shift finer    Home CAD zero", 24, 529)

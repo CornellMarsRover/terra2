@@ -17,7 +17,7 @@ from arm_sim_control import JogRamp, solve_forearm_jog
 from arm_sim_contact import PracticeButton
 from arm_sim_backlash import ShoulderBacklash
 from arm_sim_capture import CapturePose
-from arm_sim_key import KeyFixture, KeyTask
+from arm_sim_key import KeyFixture, KeyTask, lock_tag_cue
 from arm_sim_key_control import KeyApproach, guarded_key_goal, insertion_input
 from arm_sim_ma600 import DEFAULT_MA600_BITS, MA600Channel, MA600Feedback
 from arm_sim_camera import (
@@ -87,7 +87,7 @@ def run(args):
         if args.vision:
             from arm_sim_vision import VisionStream
             stream = VisionStream(*camera_size, camera.fov, .01 if task else MARKER_SIZE, args.yolo_weights,
-                                  publish_poses=args.ros, panel_fallback=not task and not args.no_panel_fallback)
+                                  publish_poses=args.ros or task is not None, panel_fallback=not task and not args.no_panel_fallback)
         next_frame = next_state = 0.
         if args.ros:
             from arm_sim_ros import RosBridge, rclpy
@@ -103,6 +103,7 @@ def run(args):
         assist = args.backlash_compensation == "camera" and not task
         observation = None
         observation_after = 0.
+        key_camera_sample = None
         pg.key.set_repeat(250, 70)
         bias = None if args.shoulder_bias_deg is None else np.deg2rad(args.shoulder_bias_deg)
         feedback = (MA600Feedback(args.ma600_bits, np.deg2rad(args.ma600_zero_error_deg),
@@ -249,10 +250,13 @@ def run(args):
                     output = arm.display_angles(plant.actual)[1]
                     shoulder_readout = f"J2 enc {encoder:+.2f}°  out {output:+.2f}°"
             key_mode = "Insertion (depth only)" if insertion_mode else "Lock-relative jog"
+            cue = "" if task is None else (
+                lock_tag_cue(task.extracted, key_camera_sample, perf_counter(), observation_after)
+                if stream else "Lock tags off (use --vision)" if not args.vision else "Lock tag tracking unavailable")
             view.draw_panel(arm.display_angles(q), point, rpy, key_mode if task else MODES[mode],
                             step, status,
                             gamepad_status, clutch, assist, label, upright_move is not None,
-                            button.presses, shoulder_readout)
+                            button.presses, shoulder_readout, cue)
             if packet is not None:
                 paired = capture_pose.ready(perf_counter(), camera_at, packet) if capture_pose else packet
                 if paired is not None:
@@ -319,9 +323,11 @@ def run(args):
                     status = "Output feedback ready" if plant.sensing else "MA600 feedback stale"
                 if changed:
                     links, point, attitude, _ = arm.forward(q)
+            poses = stream.read_poses() if stream else None
+            if task and poses is not None:
+                key_camera_sample = poses
             if ros:
                 ros.spin()
-                poses = stream.read_poses() if stream else None
                 if poses is not None:
                     ros.send_tags(poses)
                 if ros.clutch is not None:
@@ -416,6 +422,7 @@ def run(args):
                         key_motion, insertion_mode = None, False
                         record("reset")
                         task.reset()
+                        observation_after = perf_counter()
                         blocked = move(np.zeros(6))
                         changed, target, status = True, None, "Contact limit" if blocked else task.status
                     elif task and event.key == pg.K_g and not grip_key_held:
@@ -605,6 +612,7 @@ def run(args):
             if stream and not stream.alive():
                 stream.close()
                 stream = None
+                redraw = True
             capture = bool((stream or ros) and now >= next_frame)
             if capture:
                 next_frame = max(next_frame + 1. / FEED_HZ, now)

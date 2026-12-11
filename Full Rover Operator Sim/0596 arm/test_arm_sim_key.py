@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from arm_sim_capture import CapturePose
-from arm_sim_key import KeyFixture, KeyTask
+from arm_sim_key import KeyFixture, KeyTask, lock_tag_cue
 from arm_sim_key_control import KeyApproach, guarded_key_goal, insertion_input
 from arm_sim_key_trace import replay, save
 from arm_sim_key_trial import controlled_transfer, transfer
@@ -15,6 +15,16 @@ from arm_sim_model import Arm0596
 
 
 class KeyTaskTests(unittest.TestCase):
+    def test_visibility_reports_only_current_lock_from_fresh_frames(self):
+        sample = (1., [(0, None, None), (4, None, None), (4, None, None), (5, None, None)])
+        self.assertEqual(lock_tag_cue(False, sample, 1.1), "Source tags: 1 visible")
+        self.assertEqual(lock_tag_cue(True, sample, 1.1), "Destination tags: 2 visible")
+        self.assertEqual(lock_tag_cue(True, (1., sample[1][:1]), 1.1), "Destination tags: none visible")
+        self.assertEqual(lock_tag_cue(True, (1., []), 1.1), "Destination tags: none visible")
+        self.assertEqual(lock_tag_cue(True, None, 1.1), "Destination tags: waiting for frame")
+        for now, reset in ((1.4, 0.), (.9, 0.), (1.1, 1.01)):
+            self.assertEqual(lock_tag_cue(True, sample, now, reset), "Destination tags: no fresh frame")
+
     def test_key_control_diagnostics_preserve_first_failure_after_retry(self):
         arm = Arm0596()
         fixture = KeyFixture()

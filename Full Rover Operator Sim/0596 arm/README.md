@@ -94,6 +94,11 @@ and compares decoded lock-tag positions and roll under blur and occlusion.
 Check `target_lock_tags` for the lock the arm is approaching: an empty list
 means no pose measurement for that lock, even if the other lock is visible.
 `target_tag_lateral_p95_mm` measures tag localization, not key alignment.
+For live practice, run `python arm_sim.py --key-task --vision --key-closeup --key-camera-width 640`.
+The control panel shows the number of freshly detected tags for the source lock,
+then for the destination after extraction. The count is visibility only.
+It does not indicate alignment or steer the arm.
+
 The destination approach includes centered, offset, and farther camera poses.
 With the default fixture, the virtual close-up camera sees destination tags
 at those three poses in clean, blurred, and masked images. It sees none at

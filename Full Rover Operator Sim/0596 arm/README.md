@@ -65,13 +65,33 @@ python arm_sim.py --backlash-benchmark --shoulder-bias-deg 0.10
 ```
 
 The benchmark defaults to 0.55° full play and fits a loaded offset from fixed
-board tags unless an offset is supplied. It compares lateral error at the
+board tags unless an offset is supplied. It also runs the MA600 output-feedback
+case without a fitted offset. It compares lateral error at the
 first press, press count, missed button observations, and the static motion
 between gear flanks. A downward tool load seats the joint in this model.
 Near zero modeled torque, the output can stay inside the play. The reversal
 measurement is quasi-static, so it cannot predict overshoot. The scripted
 trial can use a button observation from earlier in the approach. Live assist
 requires a fresh observation and yields if the button leaves view.
+
+## Use simulated MA600 output feedback
+
+```sh
+python arm_sim.py --ps4 --vision --shoulder-backlash-deg 0.55 --joint-feedback ma600
+```
+
+Each of the six virtual sensors samples its joint's mechanical output. The
+readout compares the J2 motor setpoint with the MA600 measurement. The arm uses
+the measured angles for FK, IK, and camera geometry. The motor still drives
+through the gearbox play. With `--ros`, joint states and TF use the measured
+angles. The camera pixels and contact checks use the simulated physical pose.
+
+Use `--ma600-bits` to set idealized effective resolution from 12 to 15 bits.
+The default is 13 bits, or about 0.044° per count. The model initializes the turn
+references at CAD home and unwraps the single-turn samples as the joints
+move. The numbers represent quantization only. Real mounting zeros, magnetic
+angle error, filtering, and SPI transport need hardware measurements.
+[MA600 datasheet](https://www.monolithicpower.com/en/documentview/productdocument/index/version/2/document_type/Datasheet/lang/en/sku/MA600GQ/document_id/10535/)
 
 ## Run the standalone sim on ROS 2 Jazzy
 

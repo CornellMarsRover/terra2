@@ -16,6 +16,7 @@ from arm_sim_assist import CLUTCH_SCALE, MAX_OBSERVATION_AGE, blend_jog, smooth_
 from arm_sim_control import JogRamp, solve_forearm_jog
 from arm_sim_contact import PracticeButton
 from arm_sim_backlash import ShoulderBacklash
+from arm_sim_ma600 import DEFAULT_MA600_BITS, MA600Feedback
 from arm_sim_camera import (
     DEFAULT_CAMERA_FOV, DEFAULT_CAMERA_LINK, DEFAULT_CAMERA_RPY, DEFAULT_CAMERA_XYZ, ArmCamera,
     stop_at_panel,
@@ -43,7 +44,7 @@ def run(args):
         if args.backlash_benchmark:
             from arm_sim_backlash_trial import compare
 
-            compare(arm, camera, view, args.shoulder_backlash_deg, args.shoulder_bias_deg)
+            compare(arm, camera, view, args.shoulder_backlash_deg, args.shoulder_bias_deg, args.ma600_bits)
             return
         if args.vision:
             from arm_sim_camera import MARKER_SIZE
@@ -67,8 +68,10 @@ def run(args):
         observation_after = 0.
         pg.key.set_repeat(250, 70)
         bias = None if args.shoulder_bias_deg is None else np.deg2rad(args.shoulder_bias_deg)
+        feedback = MA600Feedback(args.ma600_bits) if args.joint_feedback == "ma600" else None
         plant = ShoulderBacklash(arm, np.deg2rad(args.shoulder_backlash_deg),
-                                 args.backlash_compensation != "off", bias)
+                                 args.backlash_compensation != "off", bias, feedback)
+        separate_output = bool(plant.half_gap or feedback)
         q = plant.estimate
         button = PracticeButton()
         upright = arm.upright_pose()
@@ -110,21 +113,29 @@ def run(args):
             step = ("0.25°" if fine else "2°") if mode == 2 else ("1 mm" if fine else "5 mm")
             camera_reference = None
             actual_links, actual_point, actual_attitude = links, point, attitude
-            if plant.half_gap and not args.render_benchmark:
+            if separate_output and not args.render_benchmark:
                 actual_links, actual_point, actual_attitude, _ = arm.forward(plant.actual)
                 camera_reference = camera.pose(links[view.camera_link])
             packet = view.draw_scene(actual_links, actual_point, actual_attitude, target, capture=capture,
                                      estimated_camera=camera_reference)
             label = observation.label if observation is not None else ""
             shoulder_readout = ""
-            if plant.half_gap and not args.render_benchmark:
+            if separate_output and not args.render_benchmark:
                 encoder = arm.display_angles(plant.encoder(q))[1]
-                output = arm.display_angles(plant.actual)[1]
-                shoulder_readout = f"J2 enc {encoder:+.2f}°  out {output:+.2f}°"
+                if feedback:
+                    sensed = arm.display_angles(q)[1]
+                    shoulder_readout = f"J2 motor {encoder:+.2f}°  MA600 {sensed:+.2f}°"
+                else:
+                    output = arm.display_angles(plant.actual)[1]
+                    shoulder_readout = f"J2 enc {encoder:+.2f}°  out {output:+.2f}°"
             view.draw_panel(arm.display_angles(q), point, rpy, MODES[mode], step, status,
                             gamepad_status, clutch, assist, label, upright_move is not None,
                             button.presses, shoulder_readout)
             if packet is not None:
+                if feedback:
+                    # Report the capture-time measured transform to vision and ROS.
+                    # Only the renderer and contact model use the physical link pose.
+                    packet = (*packet[:2], *packet[4])
                 if stream:
                     stream.send(packet)
                 if ros:
@@ -340,10 +351,13 @@ def run(args):
                 elif progress == 1.:
                     upright_move, status = None, "Upright preset reached"
             actual_links, actual_point = (arm.forward(plant.actual)[:2]
-                                          if plant.half_gap else (links, point))
+                                          if separate_output else (links, point))
             button.update(actual_point)
             if ros and now >= next_state:
-                ros.send_state(plant.actual if plant.half_gap else q, actual_links, button.presses)
+                if feedback:
+                    ros.send_state(q, links, button.presses)
+                else:
+                    ros.send_state(plant.actual if plant.half_gap else q, actual_links, button.presses)
                 next_state = now + 1. / 30
             if stream and not stream.alive():
                 stream.close()
@@ -373,6 +387,10 @@ def main():
     parser.add_argument("--skeleton", action="store_true", help="display the joint chain without CAD")
     parser.add_argument("--ps4", action="store_true", help="enable DualShock gamepad controls")
     parser.add_argument("--ros", action="store_true", help="enable ROS 2 jog, camera, and joint state interfaces")
+    parser.add_argument("--joint-feedback", choices=("motor", "ma600"), default="motor",
+                        help="use the motor estimate or simulated MA600 output encoders for FK and IK")
+    parser.add_argument("--ma600-bits", type=int, choices=range(12, 16), default=DEFAULT_MA600_BITS,
+                        help="idealized MA600 effective resolution, 13 bits by default")
     parser.add_argument("--shoulder-backlash-deg", type=float, default=None, metavar="DEGREES",
                         help="full shoulder gearbox play in degrees, zero by default")
     parser.add_argument("--shoulder-bias-deg", type=float, metavar="DEGREES",
@@ -380,7 +398,7 @@ def main():
     parser.add_argument("--backlash-compensation", choices=("off", "loaded", "camera"), default="off",
                         help="choose encoder-only, loaded-flank, or camera-assisted compensation")
     parser.add_argument("--backlash-benchmark", action="store_true",
-                        help="compare three compensation modes on a scripted panel approach")
+                        help="compare backlash compensation and output feedback on a scripted panel approach")
     parser.add_argument("--vision", action="store_true", help="open the pixel-based ArUco tracking window")
     parser.add_argument("--yolo-weights", type=Path, help="local YOLO detection checkpoint (.pt or .onnx)")
     parser.add_argument("--camera-link", default=DEFAULT_CAMERA_LINK,

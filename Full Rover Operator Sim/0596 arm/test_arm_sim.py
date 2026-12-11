@@ -17,6 +17,7 @@ from arm_sim_contact import PracticeButton, guarded_motion, tool_penetration
 from arm_sim_vision import tag_in_base
 from arm_sim_control import JogRamp, solve_forearm_jog, stick_response
 from arm_sim_native import KERNEL, bounded_step
+from arm_sim_ma600 import MA600Feedback
 from arm_sim_model import ANGLE_TOL, POSITION_TOL, URDF, Arm0596, cylindrical_jog
 
 
@@ -132,6 +133,41 @@ class ArmSimTests(unittest.TestCase):
         self.assertGreater(np.linalg.norm(target - truth), .001)
         np.testing.assert_allclose(estimate_frame.T @ (target - estimated_tcp),
                                    actual_frame.T @ (truth - actual_tcp), atol=1e-12)
+
+    def test_ma600_quantizes_all_output_joints_and_unwraps_both_directions(self):
+        feedback = MA600Feedback(13)
+        half_count = feedback.radians_per_count / 2
+        for angle in np.deg2rad(np.linspace(0., 750., 61)):
+            outputs = np.array([angle, -angle, .5*angle, -.5*angle, .25*angle, -.25*angle])
+            counts = feedback.counts(outputs)
+            self.assertTrue(np.all((counts >= 0) & (counts < feedback.counts_per_turn)))
+            np.testing.assert_allclose(feedback.sample(outputs), outputs, atol=half_count + 1e-12)
+
+    def test_ma600_jog_uses_output_angle_without_a_fitted_shoulder_offset(self):
+        arm = Arm0596()
+        sensor = MA600Feedback(13)
+        plant = ShoulderBacklash(arm, np.deg2rad(.55), feedback=sensor)
+        self.assertEqual(plant.bias, 0.)
+        self.assertGreater(abs(plant.estimate[1]), np.deg2rad(.24))
+        self.assertEqual(plant.encoder(plant.estimate)[1], 0.)
+        target = np.array([.03, -.01, .015, -.02, .01, -.01])
+        for _ in range(3):
+            measured, blocked = plant.move(target)
+            self.assertFalse(blocked)
+        np.testing.assert_allclose(measured, plant.actual, atol=sensor.radians_per_count / 2)
+        np.testing.assert_allclose(measured, target, atol=sensor.radians_per_count / 2)
+        self.assertAlmostEqual(abs(plant.actual[1] - plant.motor[1]), np.deg2rad(.275))
+
+    def test_ma600_large_slider_move_preserves_the_commanded_turn(self):
+        arm = Arm0596()
+        sensor = MA600Feedback(13)
+        plant = ShoulderBacklash(arm, feedback=sensor)
+        pose = np.zeros(6)
+        # Joint 6 is continuous; issue a near-full-turn simulated slider jump.
+        pose[5] = np.deg2rad(358.)
+        measured, blocked = plant.move(pose)
+        self.assertFalse(blocked)
+        np.testing.assert_allclose(measured, pose, atol=sensor.radians_per_count / 2)
 
     def test_clutch_changes_small_jogs_by_ten_without_ik_deadband(self):
         arm = Arm0596()

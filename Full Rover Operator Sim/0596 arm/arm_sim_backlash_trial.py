@@ -10,6 +10,7 @@ from scipy.optimize import least_squares
 from arm_sim_backlash import SHOULDER, ShoulderBacklash, shoulder_output
 from arm_sim_camera import BOARD_X, BOARD_Y, BOARD_Z, BUTTON_START, BUTTON_Z, MARKERS, MARKER_SIZE
 from arm_sim_contact import PracticeButton
+from arm_sim_ma600 import MA600Feedback
 from arm_sim_view import FEED_RECT, pg
 from arm_sim_vision import TagDetector, tag_in_base
 
@@ -64,7 +65,7 @@ def calibrate(arm, camera, view, gap, detector):
     return float(fit.x[0]), len(samples)
 
 
-def compare(arm, camera, view, gap_degrees, bias_degrees):
+def compare(arm, camera, view, gap_degrees, bias_degrees, ma600_bits):
     gap = np.deg2rad(gap_degrees)
     detector = TagDetector(*FEED_RECT[2:], camera.fov, MARKER_SIZE)
     center = np.array([BUTTON_START, BOARD_Y, BUTTON_Z])
@@ -73,8 +74,9 @@ def compare(arm, camera, view, gap_degrees, bias_degrees):
         bias, samples = calibrate(arm, camera, view, gap, detector)
     else:
         bias = 0. if bias_degrees is None else np.deg2rad(bias_degrees)
-    for mode in ("off", "loaded", "camera"):
-        plant = ShoulderBacklash(arm, gap, mode != "off", bias)
+    for mode in ("off", "loaded", "camera", "ma600"):
+        sensor = MA600Feedback(ma600_bits) if mode == "ma600" else None
+        plant = ShoulderBacklash(arm, gap, mode in ("loaded", "camera"), bias, sensor)
         button = PracticeButton()
         commanded = center.copy()
         commanded[0] -= .05
@@ -113,7 +115,8 @@ def compare(arm, camera, view, gap_degrees, bias_degrees):
             "mode": mode,
             "shoulder_gap_deg": gap_degrees,
             "bias_deg": round(float(np.rad2deg(plant.bias)), 4),
-            "calibration_samples": samples if mode != "off" else 0,
+            "calibration_samples": samples if mode in ("loaded", "camera") else 0,
+            "ma600_bits": ma600_bits if sensor else None,
             "first_press_lateral_error_mm": (None if first_press_error is None
                                                else round(first_press_error, 3)),
             "final_lateral_error_mm": round(float(np.linalg.norm(actual_point[1:] - center[1:]) * 1000), 3),

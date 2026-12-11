@@ -1,5 +1,10 @@
-"""Exercise the installed sim ROS 2 interfaces without a desktop or hardware."""
+"""Exercise the arm sim over ROS 2; optionally run the full renderer."""
 
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
 from time import perf_counter
 
 import numpy as np
@@ -10,7 +15,9 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image, JointState
+from std_msgs.msg import UInt32
 from tf2_ros import Buffer, TransformListener
+from visualization_msgs.msg import MarkerArray
 
 from arm_sim_backlash import ShoulderBacklash
 from arm_sim_camera import ArmCamera, DEFAULT_CAMERA_LINK
@@ -104,5 +111,111 @@ def main():
         executor.shutdown()
 
 
+def rendered():
+    """Run the stock render loop and verify it with a separate DDS node."""
+    if not sys.platform.startswith("linux"):
+        raise SystemExit("--rendered requires Linux (or WSL) with a display.")
+    if (os.environ.get("ROS_AUTOMATIC_DISCOVERY_RANGE") != "LOCALHOST" or
+            not os.environ.get("ROS_DOMAIN_ID") or os.environ.get("ROS_STATIC_PEERS")):
+        raise SystemExit("Use a dedicated ROS_DOMAIN_ID, LOCALHOST discovery and no ROS_STATIC_PEERS.")
+    rclpy.init(args=[])
+    observer = Node("arm0596_rendered_smoke")
+    executor = SingleThreadedExecutor()
+    executor.add_node(observer)
+    topics = "/arm0596_sim/"
+    messages, images, infos = {}, {}, {}
+    tags, pixels = set(), set()
+
+    def key(header):
+        return header.stamp.sec, header.stamp.nanosec
+
+    def image(msg):
+        sample = bytes(msg.data[::503])
+        if msg.encoding == "rgb8" and len(msg.data) == msg.step * msg.height and len(set(sample)) > 3:
+            images[key(msg.header)] = msg.header
+            pixels.add(sample)
+
+    def info(msg):
+        if (msg.width, msg.height) == (320, 240) and msg.k[0] > 0.:
+            infos[key(msg.header)] = msg.header.frame_id
+
+    def tag(msg):
+        tags.update(marker.id for marker in msg.markers)
+
+    observer.create_subscription(Image, topics + "camera/image_raw", image, qos_profile_sensor_data)
+    observer.create_subscription(CameraInfo, topics + "camera/camera_info", info, qos_profile_sensor_data)
+    observer.create_subscription(JointState, topics + "joint_states",
+                                 lambda msg: messages.__setitem__("state", msg), 5)
+    observer.create_subscription(UInt32, topics + "practice_button/press_count",
+                                 lambda msg: messages.__setitem__("button", msg), 5)
+    observer.create_subscription(MarkerArray, topics + "camera/tags", tag, 5)
+    pub = observer.create_publisher(TwistStamped, topics + "jog", 5)
+    buffer = Buffer()
+    listener = TransformListener(buffer, observer)
+
+    def spin_for(seconds, action=lambda: None):
+        deadline = perf_counter() + seconds
+        while perf_counter() < deadline:
+            action()
+            executor.spin_once(timeout_sec=.02)
+
+    def send_jog(stale=False):
+        command = TwistStamped()
+        command.header.stamp = observer.get_clock().now().to_msg()
+        if stale:
+            command.header.stamp.sec -= 1
+        command.twist.linear.x = -.02
+        command.twist.angular.z = .15
+        pub.publish(command)
+
+    process = None
+    try:
+        spin_for(.4)
+        if pub.get_subscription_count() or observer.count_publishers(topics + "joint_states"):
+            raise AssertionError("The test domain already has an arm simulator.")
+        sim = Path(__file__).with_name("arm_sim.py")
+        process = subprocess.Popen([sys.executable, str(sim), "--ros", "--vision",
+                                    "--joint-feedback", "ma600", "--skeleton"])
+        until(executor, lambda: len(messages) == 2 and images and pub.get_subscription_count(),
+              "The desktop did not deliver rendered RGB, joints and button count.", timeout=12.)
+        assert len(messages["state"].position) == 6 and messages["button"].data == 0
+        base = messages["state"].header.frame_id
+
+        def synchronized_camera():
+            for stamp, header in list(images.items())[-20:]:
+                if (infos.get(stamp) == header.frame_id and
+                        buffer.can_transform(base, header.frame_id, Time.from_msg(header.stamp))):
+                    return True
+            return False
+
+        until(executor, synchronized_camera, "No matching CameraInfo and TF at the RGB capture time.")
+        initial = np.array(messages["state"].position)
+        spin_for(1.4, send_jog)
+        spin_for(.45)
+        settled = np.array(messages["state"].position)
+        assert np.linalg.norm(settled - initial) > .002, "Fresh jog did not move the simulated arm."
+        spin_for(.40)
+        np.testing.assert_allclose(messages["state"].position, settled, atol=.0015, rtol=0.)
+        spin_for(.60, lambda: send_jog(stale=True))
+        np.testing.assert_allclose(messages["state"].position, settled, atol=.0015, rtol=0.)
+        assert len(pixels) > 1, "Rendered camera did not change during the jog."
+        assert {12, 27, 42} <= tags, f"Practice tags missing from rendered pixels: {sorted(tags)}."
+        process.terminate()
+        assert process.wait(timeout=5.) == 0, "The desktop did not shut down cleanly."
+        print("0596 rendered ROS 2 smoke passed: RGB/TF, ArUco, joints, timeout and clean shutdown.")
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.wait()
+        listener.unregister()
+        executor.remove_node(observer)
+        observer.destroy_node()
+        executor.shutdown()
+        rclpy.try_shutdown()
+
+
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rendered", action="store_true", help="Linux: launch and exercise the real desktop renderer")
+    args = parser.parse_args()
+    (rendered if args.rendered else main)()

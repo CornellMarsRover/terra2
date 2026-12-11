@@ -254,6 +254,19 @@ arm folder:
 python3 arm_sim_ros_smoke.py
 ```
 
+To check the full render loop on Linux, install the standalone desktop
+dependencies and use an unused local DDS domain. Use an X display or Xvfb:
+
+```bash
+ROS_DOMAIN_ID=187 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST \
+  xvfb-run -a python3 arm_sim_ros_smoke.py --rendered
+```
+
+This uses the skeleton renderer and simulated MA600 feedback. It checks
+rendered RGB, synchronized CameraInfo and TF, ArUco detections, a fresh jog,
+the watchdog, and clean shutdown. It checks the initial button count but
+does not press the button. The default smoke still runs without a display.
+
 The Jazzy package builds the C++ jog kernel and the desktop uses it when found
 in the sourced ament overlay. The NumPy fallback keeps the standalone command
 usable without ROS or a C++ compiler. For a standalone native build, compile

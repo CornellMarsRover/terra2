@@ -264,8 +264,9 @@ ROS_DOMAIN_ID=187 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST \
 
 This uses the skeleton renderer and simulated MA600 feedback. It checks
 rendered RGB, synchronized CameraInfo and TF, ArUco detections, a fresh jog,
-the watchdog, and clean shutdown. It checks the initial button count but
-does not press the button. The default smoke still runs without a display.
+the watchdog, and clean shutdown. It sends jog commands to press, hold,
+release, and repress the virtual practice button. The default smoke
+still runs without a display.
 
 The Jazzy package builds the C++ jog kernel and the desktop uses it when found
 in the sourced ament overlay. The NumPy fallback keeps the standalone command

@@ -20,9 +20,9 @@ from tf2_ros import Buffer, TransformListener
 from visualization_msgs.msg import MarkerArray
 
 from arm_sim_backlash import ShoulderBacklash
-from arm_sim_camera import ArmCamera, DEFAULT_CAMERA_LINK
+from arm_sim_camera import ArmCamera, BOARD_Y, BUTTON_START, BUTTON_Z, DEFAULT_CAMERA_LINK
 from arm_sim_ma600 import MA600Channel, MA600Feedback
-from arm_sim_model import Arm0596, cylindrical_jog
+from arm_sim_model import Arm0596, JOG_AZIMUTH_SPEED, JOG_LINEAR_SPEED, cylindrical_jog
 from arm_sim_ros import RosBridge
 
 
@@ -159,14 +159,55 @@ def rendered():
             action()
             executor.spin_once(timeout_sec=.02)
 
-    def send_jog(stale=False):
+    def send_jog(stale=False, rates=(-.02, .15, 0.)):
         command = TwistStamped()
         command.header.stamp = observer.get_clock().now().to_msg()
         if stale:
             command.header.stamp.sec -= 1
-        command.twist.linear.x = -.02
-        command.twist.angular.z = .15
+        radial, azimuth, vertical = map(float, rates)
+        command.twist.linear.x = radial
+        command.twist.angular.z = azimuth
+        command.twist.linear.z = vertical
         pub.publish(command)
+
+    def check_button():
+        arm = Arm0596()
+        # These are known virtual fixture coordinates, not camera measurements.
+        standoff = np.array([BUTTON_START - .035, BOARD_Y, BUTTON_Z])
+        press = np.array([BUTTON_START + .009, BOARD_Y, BUTTON_Z])
+        pivot = arm.offsets[0, :2]
+        limits = np.array([JOG_LINEAR_SPEED, JOG_AZIMUTH_SPEED, JOG_LINEAR_SPEED])
+
+        def move_to(target, expected_count):
+            deadline, next_send = perf_counter() + 12., 0.
+            while perf_counter() < deadline:
+                assert process.poll() is None, "Simulator exited during the button test."
+                point = arm.forward(np.asarray(messages["state"].position))[1]
+                count = messages["button"].data
+                assert count <= expected_count, f"Unexpected practice button count: {count}."
+                if np.linalg.norm(point - target) <= .0005 and count == expected_count:
+                    send_jog(rates=(0., 0., 0.))
+                    return
+                now = perf_counter()
+                if now >= next_send:
+                    current, goal = point[:2] - pivot, target[:2] - pivot
+                    angle = np.arctan2(current[0] * goal[1] - current[1] * goal[0], current @ goal)
+                    error = np.array([np.linalg.norm(goal) - np.linalg.norm(current),
+                                      angle, target[2] - point[2]])
+                    send_jog(rates=np.clip(5. * error, -limits, limits))
+                    next_send = now + 1. / 60
+                executor.spin_once(timeout_sec=.01)
+            raise AssertionError(f"Button waypoint {target} not reached: tip {point}, count {count}.")
+
+        move_to(standoff, 0)
+        move_to(press, 1)
+        stamp = key(messages["state"].header)
+        spin_for(.6)
+        assert key(messages["state"].header) != stamp, "Joint feedback stopped during button hold."
+        assert messages["button"].data == 1, "Holding the button counted more than once."
+        move_to(standoff, 1)
+        move_to(press, 2)
+        move_to(standoff, 2)
 
     process = None
     try:
@@ -200,9 +241,10 @@ def rendered():
         np.testing.assert_allclose(messages["state"].position, settled, atol=.0015, rtol=0.)
         assert len(pixels) > 1, "Rendered camera did not change during the jog."
         assert {12, 27, 42} <= tags, f"Practice tags missing from rendered pixels: {sorted(tags)}."
+        check_button()
         process.terminate()
         assert process.wait(timeout=5.) == 0, "The desktop did not shut down cleanly."
-        print("0596 rendered ROS 2 smoke passed: RGB/TF, ArUco, joints, timeout and clean shutdown.")
+        print("0596 rendered ROS 2 smoke passed: RGB/TF, ArUco, joints, timeout, button and clean shutdown.")
     finally:
         if process is not None and process.poll() is None:
             process.kill()

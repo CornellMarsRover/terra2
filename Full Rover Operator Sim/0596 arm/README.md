@@ -90,7 +90,15 @@ python arm_sim.py --key-replay trial.json
 
 The first benchmark drives the kinematics through three starts and three
 rejected insertions with recovery. The camera benchmark uses rendered pixels
-and compares decoded lock-tag positions and roll under blur and occlusion. It
+and compares decoded lock-tag positions and roll under blur and occlusion.
+Check `target_lock_tags` for the lock the arm is approaching: an empty list
+means no pose measurement for that lock, even if the other lock is visible.
+`target_tag_lateral_p95_mm` measures tag localization, not key alignment.
+The destination approach includes centered, offset, and farther camera poses.
+With the default fixture, the virtual close-up camera sees destination tags
+at those three poses in clean, blurred, and masked images. It sees none at
+the two high poses. Neither resolution makes those poses a reliable source
+of alignment data. These are rendered checks, not physical camera results. It
 compares capture-time and arrival-time transforms with 60 ms of simulated
 delay and a moving base joint. Live MA600 vision waits for samples bracketing
 the frame timestamp and drops frames without a timely transform.

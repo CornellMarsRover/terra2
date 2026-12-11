@@ -57,12 +57,22 @@ grasp, extraction, seating, turning, and insertion attempts.
 | In and out | Page Up / Page Down | Right stick up / down |
 | Roll around the key shaft | Q / E | Right stick left / right |
 | Grasp or release | G | Cross |
+| Move to pre-insertion stand-off | P or Approach | Triangle |
+| Retract straight along the lock axis | Hold B or Hold retract | Hold Circle |
+| Toggle depth-only jog | I or Depth only | Square |
 | Precision | Shift or the Clutch button | R1 |
 | Reset trial and return arm toward home | R | Keyboard R |
 
 Use `--key-panel-x-mm`, `--key-spacing-mm`, `--key-depth-mm`,
 `--key-clearance-mm`, `--key-clock-deg`, and `--key-turn-deg` to vary the
-fixture. All dimensions and contact thresholds except the 10 mm marker size
+fixture. Approach uses the configured fixture pose and stops short of the lock.
+Set `--key-standoff-mm` to change that distance, or inject a lock-position
+error in the arm-base frame with `--key-estimate-offset-mm 2 -4 3`. Depth-only
+mode holds lateral motion and roll while you jog in and out. Exit that mode
+before turning a seated key. Stick or keyboard jogging overrides a move.
+Approach and retract stop on contact, an unreachable pose, or stale feedback.
+
+All dimensions and contact thresholds except the 10 mm marker size
 are practice assumptions. Turning is scored on the destination lock and
 requires full seating. If a move is blocked, retreat first. Use
 `--key-grasp-error-mm 8` to shift the key after extraction or `--key-blocked`
@@ -70,6 +80,8 @@ to obstruct full seating.
 
 ```sh
 python arm_sim.py --key-benchmark
+python arm_sim.py --key-control-benchmark controls.json --key-seed 596
+python arm_sim.py --key-replay controls-worst-replay.json
 python arm_sim.py --key-camera-benchmark
 python arm_sim.py --key-camera-benchmark --key-closeup --key-camera-width 640
 python arm_sim.py --key-task --key-record trial.json
@@ -78,7 +90,17 @@ python arm_sim.py --key-replay trial.json
 
 The first benchmark drives the kinematics through three starts and three
 rejected insertions with recovery. The camera benchmark uses rendered pixels
-and compares decoded lock-tag positions and roll under blur and occlusion.
+and compares decoded lock-tag positions and roll under blur and occlusion. It
+compares capture-time and arrival-time transforms with 60 ms of simulated
+delay and a moving base joint. Live MA600 vision waits for samples bracketing
+the frame timestamp and drops frames without a timely transform.
+
+The seeded controls benchmark compares scripted free jogging and guarded
+controls under the same lock-position errors. It reports first-attempt and
+overall success, peak lateral error near the mouth, minimum body-to-panel
+clearance, and recovery time on a virtual 60 Hz clock. It writes a joint-goal
+replay for the worst attempt. The scripted retry corrects the injected error
+to represent an operator correction.
 Use `--key-closeup` to test a provisional wrist-mounted camera. The CAD-mounted
 camera remains the normal setting. Keep the camera errors separate from the
 simulated lock clearance. The recorder

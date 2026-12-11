@@ -13,6 +13,8 @@ class Gamepad:
         self.armed = False
         self.right_bumper = False
         self.grip_button = True
+        self.key_previous = (True, True, True)
+        self.key_armed = False
         self.find()
 
     def find(self):
@@ -35,6 +37,21 @@ class Gamepad:
         rising = pressed and not self.grip_button
         self.grip_button = pressed
         return rising
+
+    def key_controls(self, focused):
+        if not focused or not self.armed or self.device is None or not self.device.attached():
+            self.key_armed = False
+            return False, False, False
+        buttons = tuple(bool(self.device.get_button(button)) for button in
+                        (pg.CONTROLLER_BUTTON_Y, pg.CONTROLLER_BUTTON_B, pg.CONTROLLER_BUTTON_X))
+        if not self.key_armed:
+            self.key_armed = not any(buttons)
+            self.key_previous = buttons
+            return False, False, False
+        approach, _, insertion = (pressed and not previous for pressed, previous in
+                                  zip(buttons, self.key_previous, strict=True))
+        self.key_previous = buttons
+        return approach, buttons[1], insertion
 
     @staticmethod
     def deadzone(raw):

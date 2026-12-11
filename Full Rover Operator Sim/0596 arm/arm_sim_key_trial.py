@@ -109,3 +109,145 @@ def run(arm, fixture):
             raise RuntimeError("Transfer did not complete")
         if fault and (result["seated_first_attempt"] or not result["false_turn_prevented"]):
             raise RuntimeError(f"Fixture accepted {fault} insertion")
+
+def compare_controls(arm, fixture, report, seed, tcp, tcp_rpy):
+    """Repeat matched scripted operator commands and retain the worst replay."""
+    from arm_sim_key_trace import replay, save
+
+    offsets = np.random.default_rng(seed).uniform(-1., 1., (5, 3))
+    offsets *= [.005, .008, .008]
+    offsets[0] = 0.
+    runs, worst = [], None
+    for index, offset in enumerate(offsets):
+        for guarded in (False, True):
+            result, task, actions = controlled_transfer(arm, fixture, offset, guarded)
+            result.update(scenario=index, controller="guarded" if guarded else "manual",
+                          estimate_offset_mm=(1000 * offset).round(3).tolist())
+            runs.append(result)
+            rank = (not result["completed"], result["recovery_s"], result["peak_alignment_mm"] or 0.)
+            if worst is None or rank > worst[0]:
+                worst = rank, result, task, actions
+    replay_path = report.with_name(report.stem + "-worst-replay.json")
+    _, worst_run, task, actions = worst
+    save(replay_path, task, actions, tcp, tcp_rpy)
+    if not replay(replay_path)["matches_recording"]:
+        raise RuntimeError("Worst-case trace did not reproduce its final score")
+    payload = {"seed": seed, "runs": runs, "worst_scenario": worst_run["scenario"],
+               "worst_controller": worst_run["controller"], "worst_replay": replay_path.name}
+    report.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf8")
+    for controller in ("manual", "guarded"):
+        trials = [run for run in runs if run["controller"] == controller]
+        print(json.dumps({"controller": controller, "completed": sum(run["completed"] for run in trials),
+                          "first_attempt": sum(run["first_attempt"] for run in trials), "trials": len(trials)}))
+    print(report)
+
+
+def controlled_transfer(arm, fixture, offset, guarded):
+    from arm_sim_key_control import KeyApproach, guarded_key_goal, insertion_input
+
+    task = KeyTask(fixture)
+    plant = ShoulderBacklash(arm, fixture=task)
+    actions = []
+    tick = 1. / 60
+    mouth_errors, clearances = [], []
+
+    def state():
+        return arm.forward(plant.actual)
+
+    def move(target, attitude, *, evaluate=False, limit=guarded):
+        _, point, frame, jacobian = state()
+        goal = (guarded_key_goal(arm, plant.estimate, point, frame, jacobian, target, attitude, tick)[0]
+                if limit else solve_key_jog(arm, plant.estimate, target, attitude))
+        if goal is None:
+            return False
+        actions.append({"type": "joint", "q": goal.tolist()})
+        _, blocked = plant.move(goal, tick)
+        links, point, frame, _ = state()
+        task.update(point, frame)
+        if evaluate:
+            radial, _, _ = task.alignment(task.tip, task.key_frame, True)
+            if task.tip[0] >= fixture.panel_x - .003:
+                mouth_errors.append(radial)
+            clearances.append(task.body_margin(links, point))
+        return not blocked
+
+    def advance(target, roll, *, evaluate=False, limit=guarded):
+        _, point, frame, _ = state()
+        angle = shaft_roll(frame)
+        count = max(1, int(np.ceil(max(np.linalg.norm(target - point) / .002,
+                                      abs(wrap(roll - angle)) / np.deg2rad(1.)))))
+        for step in range(1, count + 1):
+            fraction = step / count
+            if not move(point + fraction * (target - point), roll_frame(angle + fraction * wrap(roll - angle)),
+                        evaluate=evaluate, limit=limit):
+                return False
+        return True
+
+    def approach(*, retract=False, estimate=offset):
+        plan = KeyApproach(task, *state()[1:3], retract=retract, offset=estimate)
+        if not plan.waypoints:
+            return False
+        for _ in range(500):
+            waypoint = plan.step(*state()[1:3])
+            if waypoint is None:
+                return True
+            if not move(*waypoint, evaluate=True):
+                return False
+        return False
+
+    def insert(x):
+        if not guarded:
+            point, frame = state()[1:3]
+            target = point.copy()
+            target[0] = x
+            return advance(target, shaft_roll(frame), evaluate=True)
+        for _ in range(180):
+            point, frame = state()[1:3]
+            remaining = x - point[0]
+            if remaining <= .00003:
+                return True
+            translation, roll = insertion_input(np.array([min(remaining, .001), 0., 0.]), 0., True)
+            if not move(*task.jog_goal(point, frame, translation, roll), evaluate=True):
+                return False
+        return False
+
+    grip = task.grip_target()
+    if not advance(grip, 0., limit=False):
+        raise RuntimeError("Control comparison could not reach the source key")
+    actions.append({"type": "grip"})
+    task.toggle_grip(*state()[1:3])
+    destination = fixture.lock(True)
+    staging = destination - [fixture.grip_offset + .055, 0., 0.]
+    source_stage = np.array([staging[0], *grip[1:]])
+    if not advance(source_stage, 0., limit=False) or not task.extracted:
+        raise RuntimeError("Control comparison could not extract the source key")
+
+    aligned = fixture.destination_clock
+    seated_x = destination[0] + fixture.depth - fixture.grip_offset - .0002
+    if guarded:
+        reached = approach()
+    else:
+        reached = advance(staging + offset, aligned, evaluate=True)
+    if reached:
+        insert(seated_x + offset[0])
+    first_attempt = task.seated
+    recovery = 0
+    if not first_attempt:
+        retry_start = len(actions)
+        point, frame = state()[1:3]
+        retreat = np.array([staging[0], *point[1:]])
+        backed_out = approach(retract=True) if guarded else advance(retreat, shaft_roll(frame), evaluate=True)
+        if backed_out:
+            # A scripted operator corrects the injected estimate error after a failed attempt.
+            corrected = approach(estimate=np.zeros(3)) if guarded else advance(staging, aligned, evaluate=True)
+            if corrected:
+                insert(seated_x)
+        recovery = len(actions) - retry_start
+    if task.seated:
+        advance(state()[1], aligned + fixture.turn_angle, evaluate=True)
+    return {
+        "completed": bool(task.turned), "first_attempt": bool(first_attempt),
+        "peak_alignment_mm": round(1000 * max(mouth_errors), 3) if mouth_errors else None,
+        "minimum_panel_clearance_mm": round(1000 * min(clearances), 3) if clearances else None,
+        "recovery_s": round(recovery * tick, 3), "joint_steps": len(actions) - 1,
+    }, task, actions

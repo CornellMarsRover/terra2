@@ -115,11 +115,14 @@ class KeyTask:
         tilt = np.arccos(np.clip(rotation[0, 0], -1., 1.))
         return radial, tilt, shaft_roll(rotation)
 
+    def body_margin(self, links, point):
+        return self.fixture.panel_x - .004 - max(float(point[0]), float(np.max(links[3:6, 0, 3])))
+
     def clearance(self, links, point, attitude):
         """Return increasing penetration terms so guarded joint motion can stop."""
         f = self.fixture
         tip, rotation = self.key_pose(point, attitude)
-        body = max(0., max(float(point[0]), float(np.max(links[3:6, 0, 3]))) - (f.panel_x - .004))
+        body = max(0., -self.body_margin(links, point))
         if not self.held:
             return np.array([body, 0.])
         depth = tip[0] - f.panel_x

@@ -6,6 +6,7 @@ from time import perf_counter
 import cv2
 import numpy as np
 
+from arm_sim_capture import CapturePose
 from arm_sim_key import lock_markers, solve_key_jog
 from arm_sim_view import pg
 from arm_sim_vision import TagDetector, tag_in_base
@@ -32,7 +33,18 @@ def run(arm, view, task):
             packet = view.poll_camera()
         if packet is None:
             raise RuntimeError("Camera benchmark got no frame")
-        _, pixels, lens, frame = packet
+        stamp, pixels, lens, frame = packet
+        # Inject a 60 ms consumer delay while the base joint is rotating at 30 degrees/s.
+        velocity = np.deg2rad([30., 0., 0., 0., 0., 0.])
+
+        def pose(angles):
+            return view.camera.pose(arm.forward(angles)[0][view.camera_link])
+
+        feedback = CapturePose()
+        for dt in (-.010, .010, .060):
+            feedback.add(stamp + dt, q + dt * velocity)
+        paired = feedback.ready(stamp + .060, pose, packet)
+        late_pose = pose(q + .060 * velocity)
         image = np.frombuffer(pixels, np.uint8).reshape(height, width, 3)
         gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
         blur = cv2.GaussianBlur(gray, (5, 5), 1.2)
@@ -42,11 +54,14 @@ def run(arm, view, task):
         for name, test_image in (("clean", gray), ("blur", blur), ("occluded", masked)):
             detections = detector.detect(test_image, include_rotation=True)
             position_errors, roll_errors, ids = [], [], []
+            capture_errors, arrival_errors = [], []
             for identifier, _, position, _, orientation in detections:
                 if identifier in truth:
                     ids.append(identifier)
                     observed = tag_in_base(position, lens, frame)
                     position_errors.append(1000 * np.linalg.norm(observed - truth[identifier]))
+                    capture_errors.append(1000 * np.linalg.norm(tag_in_base(position, *paired[2:]) - truth[identifier]))
+                    arrival_errors.append(1000 * np.linalg.norm(tag_in_base(position, *late_pose) - truth[identifier]))
                     up = (optical_to_base @ orientation)[:, 1]
                     roll_errors.append(abs(np.rad2deg(np.arctan2(up[1], up[2]))))
             print(json.dumps({
@@ -54,5 +69,7 @@ def run(arm, view, task):
                 "range_mm": round(float(1000 * np.linalg.norm(task.fixture.panel_center - lens)), 1),
                 "lock_tags": ids,
                 "position_p95_mm": round(float(np.percentile(position_errors, 95)), 2) if ids else None,
+                "capture_pose_p95_mm": round(float(np.percentile(capture_errors, 95)), 2) if ids else None,
+                "arrival_pose_p95_mm_at_60ms": round(float(np.percentile(arrival_errors, 95)), 2) if ids else None,
                 "roll_p95_deg": round(float(np.percentile(roll_errors, 95)), 2) if ids else None,
             }), flush=True)

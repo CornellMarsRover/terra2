@@ -6,7 +6,9 @@ from pathlib import Path
 
 import numpy as np
 
+from arm_sim_capture import CapturePose
 from arm_sim_key import KeyFixture, KeyTask
+from arm_sim_key_control import KeyApproach, guarded_key_goal, insertion_input
 from arm_sim_key_trace import replay, save
 from arm_sim_key_trial import transfer
 from arm_sim_model import Arm0596
@@ -37,6 +39,63 @@ class KeyTaskTests(unittest.TestCase):
         self.assertTrue(task.held)
         target, attitude = task.jog_goal(point, np.eye(3), np.zeros(3), .6)
         np.testing.assert_allclose(target + attitude @ task.nominal_tip, task.tip, atol=1e-12)
+
+    def test_preinsert_moves_sideways_only_after_retracting_and_retract_holds_roll(self):
+        task = KeyTask(KeyFixture())
+        attitude = np.eye(3)
+        point = task.grip_target()
+        task.toggle_grip(point, attitude)
+        point = point - [.040, 0., 0.]
+        task.update(point, attitude)
+        offset = np.array([.004, .006, -.002])
+        plan = KeyApproach(task, point, attitude, offset=offset)
+        initial = plan.step(point, attitude)
+        self.assertLess(initial[0][0], point[0])
+        np.testing.assert_allclose(initial[0][1:], point[1:])
+        np.testing.assert_allclose(initial[1], attitude)
+        goal, orientation = plan.waypoints[-1]
+        np.testing.assert_allclose(goal + orientation @ task.nominal_tip,
+                                   task.fixture.lock(True) + offset - [.035, 0., 0.])
+        retract = KeyApproach(task, goal, orientation, retract=True)
+        target, target_attitude = retract.step(goal, orientation)
+        self.assertLess(target[0], goal[0])
+        np.testing.assert_allclose(target[1:], goal[1:])
+        np.testing.assert_allclose(target_attitude, orientation)
+
+    def test_depth_only_input_and_directional_joint_margin(self):
+        translation, roll = insertion_input(np.array([.001, .002, .003]), .1, True)
+        np.testing.assert_array_equal(translation, [.001, 0., 0.])
+        self.assertEqual(roll, 0.)
+        # Pick a nonsingular pose and put a synthetic upper stop one degree from J2.
+        arm = Arm0596()
+        q = np.array([.2, -.3, .7, .35, .4, -.2])
+        _, point, attitude, jacobian = arm.forward(q)
+        arm.upper[1] = q[1] + np.deg2rad(1.)
+        for step in (-.006, .006):
+            target = q.copy()
+            target[1] += step
+            _, goal_point, goal_frame, _ = arm.forward(target)
+            goal, limited = guarded_key_goal(arm, q, point, attitude, jacobian, goal_point, goal_frame)
+            self.assertIsNotNone(goal)
+            self.assertEqual(limited, step > 0.)
+            self.assertEqual(np.sign(goal[1] - q[1]), np.sign(step))
+
+    def test_delayed_capture_waits_for_bracket_and_expires(self):
+        history = CapturePose()
+        before = np.zeros(6)
+        after = np.full(6, .012)
+        history.add(1., before)
+
+        def pose(q):
+            return q[:3], np.eye(3)
+
+        self.assertIsNone(history.ready(1.04, pose, (1.01, b"pixels")))
+        history.add(1.02, after)
+        packet = history.ready(1.06, pose)
+        self.assertEqual(packet[:2], (1.01, b"pixels"))
+        np.testing.assert_allclose(packet[2], [.006, .006, .006])
+        self.assertIsNone(history.ready(1.3, pose, (1.03, b"expired")))
+        self.assertIsNone(history.frame)
 
     def test_recorded_key_transfer_replay_matches_score(self):
         actions = []

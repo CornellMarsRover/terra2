@@ -16,7 +16,9 @@ from arm_sim_assist import CLUTCH_SCALE, MAX_OBSERVATION_AGE, blend_jog, smooth_
 from arm_sim_control import JogRamp, solve_forearm_jog
 from arm_sim_contact import PracticeButton
 from arm_sim_backlash import ShoulderBacklash
-from arm_sim_key import KeyFixture, KeyTask, solve_key_jog
+from arm_sim_capture import CapturePose
+from arm_sim_key import KeyFixture, KeyTask
+from arm_sim_key_control import KeyApproach, guarded_key_goal, insertion_input
 from arm_sim_ma600 import DEFAULT_MA600_BITS, MA600Channel, MA600Feedback
 from arm_sim_camera import (
     DEFAULT_CAMERA_FOV, DEFAULT_CAMERA_LINK, DEFAULT_CAMERA_RPY, DEFAULT_CAMERA_XYZ, MARKER_SIZE, ArmCamera,
@@ -36,6 +38,12 @@ def run(args):
         if not result["matches_recording"]:
             raise RuntimeError("Key replay score differs from the recording")
         return
+    if args.key_control_benchmark:
+        from arm_sim_key_trial import compare_controls
+
+        compare_controls(Arm0596(tcp_xyz=args.tcp, tcp_rpy=np.deg2rad(args.tcp_rpy)), key_fixture(args),
+                         args.key_control_benchmark, args.key_seed, args.tcp, args.tcp_rpy)
+        return
     if args.key_benchmark:
         from arm_sim_key_trial import run as key_benchmark
 
@@ -48,7 +56,8 @@ def run(args):
         reversal(arm, args.shoulder_backlash_deg, args.ma600_bits, args.reversal_benchmark)
         return
     from arm_sim_view import (
-        ASSIST_BUTTON, CLUTCH_BUTTON, FEED_HZ, FEED_RECT, SLIDER_ROW, SLIDER_START,
+        ASSIST_BUTTON, CLUTCH_BUTTON, FEED_HZ, FEED_RECT, KEY_APPROACH_BUTTON, KEY_INSERT_BUTTON,
+        KEY_RETRACT_BUTTON, SLIDER_ROW, SLIDER_START,
         SLIDER_WIDTH, SLIDER_Y, UPRIGHT_BUTTON, VIEW, View, gl, pg,
     )
 
@@ -102,6 +111,7 @@ def run(args):
         channel = MA600Channel(args.ma600_delay_ms / 1000.) if feedback else None
         plant = ShoulderBacklash(arm, np.deg2rad(args.shoulder_backlash_deg),
                                  args.backlash_compensation != "off", bias, feedback, channel, task)
+        capture_pose = CapturePose() if channel and (stream or ros) else None
         next_sensor = 0.
         sensor_samples = 0
         separate_output = bool(plant.half_gap or feedback)
@@ -114,6 +124,12 @@ def run(args):
         status = "Waiting for MA600 feedback" if channel else task.status if task else "CAD home"
         dragging = None
         grip_key_held = False
+        key_motion = None
+        insertion_mode = False
+        key_buttons = set()
+        pad_retract = mouse_retract = False
+        next_key_step = 0.
+        key_command_at = -float('inf')
         links, point, attitude, _ = arm.forward(q)
         if task:
             task.update(point, attitude)
@@ -141,27 +157,67 @@ def run(args):
             return blocked
 
         def jog_key(translation, roll, period=None):
-            nonlocal target
-            record("jog", translation=translation.tolist(), roll=float(roll))
-            _, current_point, attitude, _ = arm.forward(q)
-            target, orientation = task.jog_goal(current_point, attitude, translation, roll)
-            goal = solve_key_jog(arm, q, target, orientation)
+            nonlocal target, key_motion
+            key_motion = None
+            translation, roll = insertion_input(translation, roll, insertion_mode)
+            if not translation.any() and not roll:
+                return "Insertion mode holds lateral position and roll"
+            _, current, orientation, jacobian = arm.forward(q)
+            target, desired = task.jog_goal(current, orientation, translation, roll)
+            goal, limited = guarded_key_goal(arm, q, current, orientation, jacobian, target, desired, period)
             if goal is None:
-                return "Pose out of reach"
-            blocked = move(goal, period, record_joint=False)
-            return "Contact — back out to retry" if blocked and not task.at_destination else task.status
+                return "Joint limit or pose out of reach"
+            if move(goal, period):
+                return "Contact - back out to retry" if not task.at_destination else task.status
+            return "Joint limit or speed - reduced jog" if limited else task.status
+
+        def start_key_motion(retract=False):
+            nonlocal key_motion, next_key_step, status, upright_move, insertion_mode
+            upright_move, key_motion, insertion_mode = None, None, False
+            if not plant.sensing:
+                status = "Output feedback unavailable"
+                return
+            candidate = KeyApproach(task, *arm.forward(q)[1:3], retract=retract,
+                                    offset=np.asarray(args.key_estimate_offset_mm) / 1000.,
+                                    standoff=args.key_standoff_mm / 1000.)
+            if not candidate.waypoints:
+                status = "Hold a key to retract" if retract else "Extract and clear the key before pre-insert"
+                return
+            key_motion, next_key_step = candidate, perf_counter()
+            status = candidate.label + " moving"
+
+        def toggle_insertion():
+            nonlocal key_motion, insertion_mode, status
+            key_motion = None
+            insertion_mode = not insertion_mode and task.held and task.extracted and plant.sensing
+            status = "Insertion mode - depth only" if insertion_mode else "Free jog"
+
+        def camera_at(angles):
+            return camera.pose(arm.forward(angles)[0][view.camera_link])
+
+        def publish_camera(packet):
+            if stream:
+                stream.send(packet)
+            if ros:
+                ros.send_image(packet[:4])
 
         def grip_key():
+            nonlocal key_motion, insertion_mode
+            key_motion, insertion_mode = None, False
             if plant.sensing:
                 record("grip")
                 _, actual_point, actual_attitude, _ = arm.forward(plant.actual)
                 task.toggle_grip(actual_point, actual_attitude)
 
         def start_upright():
+            nonlocal key_motion, insertion_mode
+            key_motion, insertion_mode = None, False
             delta, duration = arm.joint_move(q, upright)
             return q.copy(), delta, perf_counter(), duration
 
         def slider(index, x):
+            nonlocal key_motion, insertion_mode
+            key_motion, insertion_mode = None, False
             fraction = np.clip((x - VIEW - SLIDER_START) / SLIDER_WIDTH, 0., 1.)
             limit = np.pi / 2 if index == 1 else np.pi
             goal = q.copy()
@@ -192,20 +248,15 @@ def run(args):
                 else:
                     output = arm.display_angles(plant.actual)[1]
                     shoulder_readout = f"J2 enc {encoder:+.2f}°  out {output:+.2f}°"
-            view.draw_panel(arm.display_angles(q), point, rpy, "Lock-relative jog" if task else MODES[mode],
+            key_mode = "Insertion (depth only)" if insertion_mode else "Lock-relative jog"
+            view.draw_panel(arm.display_angles(q), point, rpy, key_mode if task else MODES[mode],
                             step, status,
                             gamepad_status, clutch, assist, label, upright_move is not None,
                             button.presses, shoulder_readout)
             if packet is not None:
-                if feedback:
-                    # Report the capture-time measured transform to vision and ROS.
-                    # Only the renderer and contact model use the physical link pose.
-                    packet = (*packet[:2], *packet[4])
-                if stream:
-                    stream.send(packet)
-                if ros:
-                    fresh_pose = not channel or plant.sensing and packet[0] >= observation_after
-                    ros.send_image(packet[:4], publish_transform=fresh_pose)
+                paired = capture_pose.ready(perf_counter(), camera_at, packet) if capture_pose else packet
+                if paired is not None:
+                    publish_camera(paired)
 
         draw()
         if args.screenshot:
@@ -240,7 +291,7 @@ def run(args):
         tick_period = 1. / 60
         while True:
             changed = False
-            events = pg.event.get() if gamepad or stream or upright_move or ros or channel else (pg.event.wait(), *pg.event.get())
+            events = pg.event.get() if gamepad or stream or upright_move or key_motion or ros or channel else (pg.event.wait(), *pg.event.get())
             redraw = bool(events)
             sensor_now = perf_counter()
             if channel and sensor_now >= next_sensor:
@@ -251,7 +302,16 @@ def run(args):
                 q = plant.refresh(sensor_now, received=not dropped)
                 changed = not np.array_equal(q, previous_q)
                 redraw |= changed or healthy != plant.sensing
+                if capture_pose and plant.sensing:
+                    capture_pose.add(*channel.last)
+                    paired = capture_pose.ready(sensor_now, camera_at)
+                    if paired is not None:
+                        publish_camera(paired)
                 if not plant.sensing:
+                    if capture_pose:
+                        capture_pose.frame = None
+                        capture_pose.samples.clear()
+                    key_motion, insertion_mode = None, False
                     upright_move = None
                     ramp.update(None, 0.)
                     observation_after, observation = sensor_now, None
@@ -283,12 +343,18 @@ def run(args):
             for event in events:
                 if event.type == pg.QUIT or (event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE):
                     return
+                if task and event.type == pg.KEYUP:
+                    key_buttons.discard(event.key)
                 if event.type == pg.KEYUP and event.key == pg.K_g:
                     grip_key_held = False
                 if event.type == pg.WINDOWFOCUSLOST:
-                    grip_key_held = False
+                    grip_key_held = pad_retract = False
+                    key_buttons.clear()
+                    if key_motion:
+                        key_motion, status = None, "Key motion stopped"
                 if event.type in (pg.WINDOWFOCUSLOST, pg.MOUSEBUTTONUP):
                     dragging = None
+                    mouse_retract = False
                     if event.type == pg.WINDOWFOCUSLOST and upright_move:
                         upright_move, status = None, "Upright move stopped"
                     if gamepad and event.type == pg.WINDOWFOCUSLOST:
@@ -300,6 +366,16 @@ def run(args):
                     view.orbit(*event.rel)
                 elif event.type == pg.MOUSEBUTTONDOWN and event.button == 1:
                     x, y = event.pos
+                    if task and pg.Rect(KEY_APPROACH_BUTTON).collidepoint(x - VIEW, y):
+                        start_key_motion()
+                        continue
+                    if task and pg.Rect(KEY_RETRACT_BUTTON).collidepoint(x - VIEW, y):
+                        mouse_retract = True
+                        start_key_motion(retract=True)
+                        continue
+                    if task and pg.Rect(KEY_INSERT_BUTTON).collidepoint(x - VIEW, y):
+                        toggle_insertion()
+                        continue
                     if pg.Rect(UPRIGHT_BUTTON).collidepoint(x - VIEW, y):
                         if upright_move:
                             upright_move, status = None, "Upright move stopped"
@@ -332,10 +408,12 @@ def run(args):
                     changed, target, status = True, None, "Contact limit" if blocked else "Joint control"
                 elif event.type == pg.KEYDOWN and pg.key.get_focused():
                     if event.key == pg.K_HOME:
+                        key_motion, insertion_mode = None, False
                         upright_move = None
                         blocked = move(np.zeros(6))
                         changed, target, status = True, None, "Contact limit" if blocked else "CAD home"
                     elif task and event.key == pg.K_r:
+                        key_motion, insertion_mode = None, False
                         record("reset")
                         task.reset()
                         blocked = move(np.zeros(6))
@@ -344,6 +422,13 @@ def run(args):
                         grip_key_held = True
                         grip_key()
                         status = task.status
+                    elif task and event.key in (pg.K_p, pg.K_b, pg.K_i):
+                        if event.key not in key_buttons:
+                            if event.key == pg.K_i:
+                                toggle_insertion()
+                            else:
+                                start_key_motion(retract=event.key == pg.K_b)
+                        key_buttons.add(event.key)
                     elif task and (event.key in directions or event.key in (pg.K_q, pg.K_e)):
                         upright_move = None
                         fine = bool(event.mod & pg.KMOD_SHIFT)
@@ -419,6 +504,15 @@ def run(args):
                 if gamepad:
                     focused = pg.key.get_focused()
                     next_status, command, toggle = gamepad.read(focused)
+                    if task:
+                        preinsert, retract, insertion = gamepad.key_controls(focused)
+                        if preinsert or retract and not pad_retract:
+                            start_key_motion(retract=retract)
+                            redraw = True
+                        pad_retract = retract
+                        if insertion:
+                            toggle_insertion()
+                            redraw = True
                     if task and gamepad.grip_pressed(focused):
                         grip_key()
                         status = task.status
@@ -468,6 +562,25 @@ def run(args):
                         status = "Target blocked"
                     links, point, attitude, _ = arm.forward(q)
                     redraw = True
+            if key_motion and key_motion.label == "Retract" and not (pad_retract or mouse_retract or pg.K_b in key_buttons):
+                key_motion, status, redraw = None, "Retract released", True
+            caught_up = not channel or plant.sensing and channel.last[0] > key_command_at
+            if key_motion and now >= next_key_step and caught_up:
+                next_key_step = now + tick_period
+                _, current, orientation, jacobian = arm.forward(q)
+                waypoint = key_motion.step(current, orientation, distance=.0001 if clutch else .001)
+                if waypoint is None:
+                    status = key_motion.label + " complete"
+                    key_motion = None
+                else:
+                    target, desired = waypoint
+                    goal, _ = guarded_key_goal(arm, q, current, orientation, jacobian, target, desired, tick_period)
+                    if goal is None or move(goal, tick_period):
+                        status = key_motion.label + " stopped by limit or contact"
+                        key_motion = None
+                    key_command_at = perf_counter()
+                    links, point, attitude, _ = arm.forward(q)
+                redraw = True
             if upright_move:
                 start, delta, started_at, duration = upright_move
                 progress = min(1., (perf_counter() - started_at) / duration)
@@ -498,7 +611,7 @@ def run(args):
             if redraw or capture or view.pending_camera:
                 draw(bool(pg.key.get_mods() & pg.KMOD_SHIFT), capture)
                 view.present()
-            elif gamepad or stream or ros or channel:
+            elif gamepad or stream or ros or channel or key_motion:
                 view.clock.tick(60)
     finally:
         if stream:
@@ -557,6 +670,12 @@ def main():
     key_modes.add_argument("--key-task", action="store_true", help="train a virtual two-lock key transfer")
     key_modes.add_argument("--key-benchmark", action="store_true", help="check transfer and key-task failures")
     key_modes.add_argument("--key-camera-benchmark", action="store_true", help="measure rendered tag tracking")
+    key_modes.add_argument("--key-control-benchmark", type=Path, metavar="JSON",
+                           help="compare seeded key controls and write the worst replay")
+    parser.add_argument("--key-seed", type=int, default=596)
+    parser.add_argument("--key-estimate-offset-mm", type=float, nargs=3, default=(0., 0., 0.),
+                        metavar=("X", "Y", "Z"), help="inject a base-frame error in the nominal lock position")
+    parser.add_argument("--key-standoff-mm", type=float, default=35., help="pre-insertion tip distance from fixture")
     parser.add_argument("--key-closeup", action="store_true", help="test a virtual close-up wrist camera")
     parser.add_argument("--key-camera-width", choices=(320, 640), type=int, default=320)
     parser.add_argument("--key-record", type=Path, metavar="JSON", help="record key-task inputs to JSON")
@@ -594,6 +713,12 @@ def main():
             and 10. <= abs(args.key_turn_deg) <= 165. and abs(args.key_grasp_error_mm) <= 25.
             and 530. <= args.key_panel_x_mm <= 670. and 75. <= args.key_spacing_mm <= 230.):
         parser.error("key fixture settings are outside the supported practice range")
+    if not np.isfinite(args.key_estimate_offset_mm).all() or max(map(abs, args.key_estimate_offset_mm)) > 25.:
+        parser.error("key lock estimate offsets must be finite and within 25 mm")
+    if args.key_standoff_mm - args.key_estimate_offset_mm[0] < 5.:
+        parser.error("key stand-off must allow 5 mm before the panel with the injected axial offset")
+    if not 15. <= args.key_standoff_mm <= 65.:
+        parser.error("key stand-off must be between 15 and 65 mm")
     if args.key_closeup:
         if not (args.key_task or args.key_camera_benchmark):
             parser.error("--key-closeup requires --key-task or --key-camera-benchmark")

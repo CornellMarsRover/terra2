@@ -28,6 +28,9 @@ FPS_CAP = 60
 CLUTCH_BUTTON = (24, 76, 130, 23)
 ASSIST_BUTTON = (162, 76, 142, 23)
 UPRIGHT_BUTTON = (24, 452, 280, 23)
+KEY_APPROACH_BUTTON = (24, 598, 96, 23)
+KEY_RETRACT_BUTTON = (125, 598, 94, 23)
+KEY_INSERT_BUTTON = (224, 598, 80, 23)
 FEED_RECT = (16, 16, 320, 240)
 FEED_HZ = 15
 
@@ -396,12 +399,14 @@ class View:
             label("        X        Y        Z", 23, 124, MUTED, self.mono)
             label(f"mm {point[0]*1000:8.1f} {point[1]*1000:8.1f} {point[2]*1000:8.1f}", 18, 145, INK, self.mono)
             label(f"RPY   {rpy[0]:7.1f} {rpy[1]:7.1f} {rpy[2]:7.1f}°", 20, 170, INK, self.mono)
-            if gamepad_status:
+            if gamepad_status and task:
+                label(gamepad_status, 24, 194, TEAL)
+            if gamepad_status and not task:
                 x, y = point[:2] - self.yaw_center
                 label(f"J1 polar     r {np.hypot(x, y)*1000:.1f} mm     θ {np.degrees(np.arctan2(y, x)):.1f}°",
                       24, 194, MUTED)
                 pg.draw.line(self.panel, (180, 187, 180), (24, 213), (304, 213))
-            else:
+            elif not gamepad_status:
                 pg.draw.line(self.panel, (180, 187, 180), (24, 199), (304, 199))
             label("Joint angles", 24, 218 if gamepad_status else 209, TEAL)
             for i, angle in enumerate(angles):
@@ -425,15 +430,22 @@ class View:
             if task:
                 stages = "   ".join(f"{label_name} {'✓' if done else '○'}" for label_name, done in
                                     zip(("Grip", "Pull", "Seat", "Turn"), score[:4], strict=True))
-                label(stages, 24, 505, TEAL)
+                label(stages + f"   Tries {task.insertion_attempts}", 24, 505, TEAL)
                 if gamepad_status:
                     label("L stick lateral / height    R stick depth / roll", 24, 529)
                     label("Cross grip    R1 clutch    R reset", 24, 553)
-                    label(gamepad_status, 24, 602, TEAL)
                 else:
                     label("Arrows lateral / height    PgUp / PgDn depth", 24, 529)
                     label("Q/E roll    G grip    Shift finer    R reset", 24, 553)
-                label(f"Insertions {task.insertion_attempts}    C camera feed", 24, 576, MUTED)
+                label("Triangle approach  Hold Circle  Square depth" if gamepad_status else
+                      "P approach    Hold B retract    I depth only", 24, 576, MUTED)
+                for box, enabled, title in (
+                    (KEY_APPROACH_BUTTON, status == "Pre-insert moving", "Approach"),
+                    (KEY_RETRACT_BUTTON, status == "Retract moving", "Hold retract"),
+                    (KEY_INSERT_BUTTON, mode.startswith("Insertion"), "Depth only"),
+                ):
+                    pg.draw.rect(self.panel, TEAL if enabled else (213, 221, 214), box, border_radius=4)
+                    label(title, box[0] + 5, box[1] + 1, PANEL if enabled else INK)
                 label(status, 24, 629, INK)
             else:
                 label("← → X    ↑ ↓ Y    PgUp / PgDn Z", 24, 505)

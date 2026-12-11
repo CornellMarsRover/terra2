@@ -73,6 +73,7 @@ class Target:
     observation: Observation
     outline: np.ndarray | None = None
     error: float = 0.
+    base_position: np.ndarray | None = None
 
 
 def overlap(a, b):
@@ -121,7 +122,7 @@ def display_stream(frames, targets, poses, stop, width, height, vertical_fov, ta
     try:
         while not stop.is_set():
             try:
-                captured_at, pixels, lens_base, camera_in_base = frames.get(timeout=.025)
+                captured_at, pixels, lens_base, camera_in_base, *estimate = frames.get(timeout=.025)
             except Empty:
                 pass
             else:
@@ -129,12 +130,14 @@ def display_stream(frames, targets, poses, stop, width, height, vertical_fov, ta
                 gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
                 bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
                 now = perf_counter()
+                estimated_lens, estimated_frame = estimate[0] if estimate else (lens_base, camera_in_base)
                 if now >= next_object_frame:
-                    objects.submit((bgr, (captured_at, lens_base, camera_in_base)))
+                    objects.submit((bgr, (captured_at, estimated_lens, estimated_frame)))
                     next_object_frame = now + .20
                 visible = []
                 pose_array = []
                 optical = camera_in_base[:, [1, 2, 0]] * [-1, -1, 1]
+                estimated_optical = estimated_frame[:, [1, 2, 0]] * [-1, -1, 1]
                 for tag_id, corner, optical_xyz, error, rotation in detector.detect(gray, include_rotation=True):
                     outline = corner.reshape(4, 2)
                     box = np.r_[outline.min(axis=0), outline.max(axis=0)]
@@ -142,16 +145,19 @@ def display_stream(frames, targets, poses, stop, width, height, vertical_fov, ta
                     xyz = tag_in_base(optical_xyz, lens_base, camera_in_base)
                     rotation_base = optical @ rotation
                     if error <= .75:
+                        feedback = tag_in_base(optical_xyz, estimated_lens, estimated_frame)
+                        normal = estimated_optical @ rotation[:, 2]
                         visible.append(Target(label, box, Observation(
-                            captured_at, label, lens_base, xyz, normal=rotation_base[:, 2]), outline, error))
+                            captured_at, label, estimated_lens, feedback, normal=normal), outline, error,
+                            base_position=xyz))
                         pose_array.append((tag_id, xyz, rotation_base))
                 if poses is not None:
                     publish_latest(poses, (captured_at, pose_array))
                 if objects.result is not None:
                     (stamp, origin, frame), boxes = objects.result
                     # Suppress an older box if the moving camera no longer matches its image.
-                    if (now - stamp <= MAX_OBSERVATION_AGE and np.linalg.norm(origin - lens_base) < .02
-                            and np.trace(frame.T @ camera_in_base) > 1 + 2*np.cos(np.deg2rad(3))):
+                    if (now - stamp <= MAX_OBSERVATION_AGE and np.linalg.norm(origin - estimated_lens) < .02
+                            and np.trace(frame.T @ estimated_frame) > 1 + 2*np.cos(np.deg2rad(3))):
                         focal = detector.intrinsics[0, 0]
                         for label, box, _ in boxes:
                             u, v = (box[:2] + box[2:]) / 2 - detector.intrinsics[:2, 2]
@@ -196,7 +202,7 @@ def display_stream(frames, targets, poses, stop, width, height, vertical_fov, ta
                     cv2.putText(canvas, item.label, (top[0], max(14, top[1] - 5)),
                                 cv2.FONT_HERSHEY_SIMPLEX, .57, color, 2, cv2.LINE_AA)
                 for row, item in enumerate(tags):
-                    x, y, z = item.observation.target * 1000
+                    x, y, z = item.base_position * 1000
                     text = f"{item.label}   Base mm   X {x:7.1f}  Y {y:7.1f}  Z {z:7.1f}    {item.error:.2f} px RMS"
                     cv2.putText(canvas, text, (14, height * 2 + 61 + row * 23),
                                 cv2.FONT_HERSHEY_SIMPLEX, .51, (235, 235, 235), 1, cv2.LINE_AA)

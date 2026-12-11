@@ -12,7 +12,9 @@ from arm_sim_camera import (
     DEFAULT_CAMERA_LINK, stop_at_panel,
 )
 from arm_sim_assist import CLUTCH_SCALE, Observation, blend_jog
+from arm_sim_backlash import ShoulderBacklash, shoulder_output
 from arm_sim_contact import PracticeButton, guarded_motion, tool_penetration
+from arm_sim_vision import tag_in_base
 from arm_sim_control import JogRamp, solve_forearm_jog, stick_response
 from arm_sim_native import KERNEL, bounded_step
 from arm_sim_model import ANGLE_TOL, POSITION_TOL, URDF, Arm0596, cylindrical_jog
@@ -94,6 +96,42 @@ class ArmSimTests(unittest.TestCase):
                 fallback = bounded_step(j, error, lower, upper)
             np.testing.assert_allclose(native, fallback, atol=1e-12)
             self.assertTrue(np.all((native >= lower) & (native <= upper)))
+
+    def test_shoulder_play_holds_output_on_unloaded_reversal(self):
+        self.assertEqual(shoulder_output(.004, 0., .005, 0), 0.)
+        self.assertAlmostEqual(shoulder_output(.007, 0., .005, 0), .002)
+        self.assertAlmostEqual(shoulder_output(-.002, .002, .005, 0), .002)
+        self.assertAlmostEqual(shoulder_output(.007, 0., .005, -1), .002)
+        self.assertAlmostEqual(shoulder_output(.007, .002, .005, 1), .012)
+
+    def test_shoulder_bias_compensates_the_loaded_pose(self):
+        arm = Arm0596()
+        pitch = np.deg2rad(.55)
+        base = ShoulderBacklash(arm, pitch)
+        loaded = ShoulderBacklash(arm, pitch, compensation=True)
+        np.testing.assert_array_equal(base.estimate, np.zeros(6))
+        self.assertAlmostEqual(abs(base.actual[1]), pitch / 2)
+        np.testing.assert_allclose(loaded.actual, loaded.estimate, atol=1e-12)
+        self.assertAlmostEqual(loaded.encoder(loaded.estimate)[1], -loaded.bias)
+        pose = np.array([.05, .03, -.02, 0., 0., 0.])
+        fitted, blocked = loaded.move(pose)
+        self.assertFalse(blocked)
+        np.testing.assert_allclose(fitted, loaded.actual, atol=1e-12)
+
+    def test_camera_relative_error_uses_the_estimate_without_hiding_backlash(self):
+        arm, camera = Arm0596(), ArmCamera()
+        plant = ShoulderBacklash(arm, np.deg2rad(.55))
+        truth = np.array([.546, .2, .61])
+        actual_links, actual_tcp, _, _ = arm.forward(plant.actual)
+        estimated_links, estimated_tcp, _, _ = arm.forward(plant.estimate)
+        actual_lens, actual_frame = camera.pose(actual_links[4])
+        estimate_lens, estimate_frame = camera.pose(estimated_links[4])
+        ray = actual_frame.T @ (truth - actual_lens)
+        optical = np.array([-ray[1], -ray[2], ray[0]])
+        target = tag_in_base(optical, estimate_lens, estimate_frame)
+        self.assertGreater(np.linalg.norm(target - truth), .001)
+        np.testing.assert_allclose(estimate_frame.T @ (target - estimated_tcp),
+                                   actual_frame.T @ (truth - actual_tcp), atol=1e-12)
 
     def test_clutch_changes_small_jogs_by_ten_without_ik_deadband(self):
         arm = Arm0596()

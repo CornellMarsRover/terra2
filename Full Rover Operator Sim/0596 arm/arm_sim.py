@@ -14,7 +14,8 @@ from scipy.spatial.transform import Rotation
 from arm_sim_model import Arm0596, cylindrical_jog
 from arm_sim_assist import CLUTCH_SCALE, MAX_OBSERVATION_AGE, blend_jog, smooth_observation
 from arm_sim_control import JogRamp, solve_forearm_jog
-from arm_sim_contact import PracticeButton, guarded_motion
+from arm_sim_contact import PracticeButton
+from arm_sim_backlash import ShoulderBacklash
 from arm_sim_camera import (
     DEFAULT_CAMERA_FOV, DEFAULT_CAMERA_LINK, DEFAULT_CAMERA_RPY, DEFAULT_CAMERA_XYZ, ArmCamera,
     stop_at_panel,
@@ -39,6 +40,11 @@ def run(args):
                 show_camera=not args.no_wrist_camera)
     stream = ros = None
     try:
+        if args.backlash_benchmark:
+            from arm_sim_backlash_trial import compare
+
+            compare(arm, camera, view, args.shoulder_backlash_deg, args.shoulder_bias_deg)
+            return
         if args.vision:
             from arm_sim_camera import MARKER_SIZE
             from arm_sim_vision import VisionStream
@@ -56,10 +62,14 @@ def run(args):
         gamepad_status = ""
         ramp = JogRamp()
         clutch = False
-        assist = False
+        assist = args.backlash_compensation == "camera"
         observation = None
+        observation_after = 0.
         pg.key.set_repeat(250, 70)
-        q = np.zeros(6)
+        bias = None if args.shoulder_bias_deg is None else np.deg2rad(args.shoulder_bias_deg)
+        plant = ShoulderBacklash(arm, np.deg2rad(args.shoulder_backlash_deg),
+                                 args.backlash_compensation != "off", bias)
+        q = plant.estimate
         button = PracticeButton()
         upright = arm.upright_pose()
         upright_move = None
@@ -75,8 +85,11 @@ def run(args):
         }
 
         def move(goal):
-            nonlocal q
-            q, blocked = guarded_motion(arm, q, goal)
+            nonlocal q, observation_after, observation
+            previous_flank = plant.flank(q) if plant.half_gap else 0
+            q, blocked = plant.move(goal)
+            if plant.half_gap and plant.flank(q) != previous_flank:
+                observation_after, observation = perf_counter(), None
             return blocked
 
         def start_upright():
@@ -95,16 +108,27 @@ def run(args):
                 simplefilter("ignore", UserWarning)  # Euler readout at gimbal lock.
                 rpy = Rotation.from_matrix(attitude).as_euler("xyz", degrees=True)
             step = ("0.25°" if fine else "2°") if mode == 2 else ("1 mm" if fine else "5 mm")
-            packet = view.draw_scene(links, point, attitude, target, capture=capture)
+            camera_reference = None
+            actual_links, actual_point, actual_attitude = links, point, attitude
+            if plant.half_gap and not args.render_benchmark:
+                actual_links, actual_point, actual_attitude, _ = arm.forward(plant.actual)
+                camera_reference = camera.pose(links[view.camera_link])
+            packet = view.draw_scene(actual_links, actual_point, actual_attitude, target, capture=capture,
+                                     estimated_camera=camera_reference)
             label = observation.label if observation is not None else ""
+            shoulder_readout = ""
+            if plant.half_gap and not args.render_benchmark:
+                encoder = arm.display_angles(plant.encoder(q))[1]
+                output = arm.display_angles(plant.actual)[1]
+                shoulder_readout = f"J2 enc {encoder:+.2f}°  out {output:+.2f}°"
             view.draw_panel(arm.display_angles(q), point, rpy, MODES[mode], step, status,
                             gamepad_status, clutch, assist, label, upright_move is not None,
-                            button.presses)
+                            button.presses, shoulder_readout)
             if packet is not None:
                 if stream:
                     stream.send(packet)
                 if ros:
-                    ros.send_image(packet)
+                    ros.send_image(packet[:4])
 
         draw()
         if args.screenshot:
@@ -155,7 +179,10 @@ def run(args):
                     redraw = True
             previous_observation = observation
             observation = stream.read_target(observation) if stream and stream.alive() else None
-            if observation is not None and perf_counter() - observation.captured_at > MAX_OBSERVATION_AGE:
+            if observation is not None and (
+                observation.captured_at < observation_after
+                or perf_counter() - observation.captured_at > MAX_OBSERVATION_AGE
+            ):
                 observation = None
             observation = smooth_observation(previous_observation, observation)
             redraw |= (getattr(previous_observation, "label", None) != getattr(observation, "label", None))
@@ -312,9 +339,11 @@ def run(args):
                     upright_move, status = None, "Upright move blocked by contact"
                 elif progress == 1.:
                     upright_move, status = None, "Upright preset reached"
-            button.update(point)
+            actual_links, actual_point = (arm.forward(plant.actual)[:2]
+                                          if plant.half_gap else (links, point))
+            button.update(actual_point)
             if ros and now >= next_state:
-                ros.send_state(q, links, button.presses)
+                ros.send_state(plant.actual if plant.half_gap else q, actual_links, button.presses)
                 next_state = now + 1. / 30
             if stream and not stream.alive():
                 stream.close()
@@ -344,6 +373,14 @@ def main():
     parser.add_argument("--skeleton", action="store_true", help="display the joint chain without CAD")
     parser.add_argument("--ps4", action="store_true", help="enable DualShock gamepad controls")
     parser.add_argument("--ros", action="store_true", help="enable ROS 2 jog, camera, and joint state interfaces")
+    parser.add_argument("--shoulder-backlash-deg", type=float, default=None, metavar="DEGREES",
+                        help="full shoulder gearbox play in degrees, zero by default")
+    parser.add_argument("--shoulder-bias-deg", type=float, metavar="DEGREES",
+                        help="signed calibrated output minus encoder angle at the loaded flank")
+    parser.add_argument("--backlash-compensation", choices=("off", "loaded", "camera"), default="off",
+                        help="choose encoder-only, loaded-flank, or camera-assisted compensation")
+    parser.add_argument("--backlash-benchmark", action="store_true",
+                        help="compare three compensation modes on a scripted panel approach")
     parser.add_argument("--vision", action="store_true", help="open the pixel-based ArUco tracking window")
     parser.add_argument("--yolo-weights", type=Path, help="local YOLO detection checkpoint (.pt or .onnx)")
     parser.add_argument("--camera-link", default=DEFAULT_CAMERA_LINK,
@@ -361,6 +398,16 @@ def main():
     parser.add_argument("--render-benchmark", type=int, metavar="FRAMES")
     parser.add_argument("--screenshot", metavar="PNG")
     args = parser.parse_args()
+    if args.shoulder_backlash_deg is None:
+        args.shoulder_backlash_deg = .55 if args.backlash_benchmark else 0.
+    if not np.isfinite(args.shoulder_backlash_deg) or not 0. <= args.shoulder_backlash_deg <= 10.:
+        parser.error("shoulder backlash must be between 0 and 10 degrees")
+    if args.shoulder_bias_deg is not None and (
+        not np.isfinite(args.shoulder_bias_deg) or abs(args.shoulder_bias_deg) > 5.
+    ):
+        parser.error("shoulder bias must be finite and within ±5 degrees")
+    if args.backlash_compensation == "camera":
+        args.vision = True
     if args.yolo_weights is not None:
         args.yolo_weights = str(args.yolo_weights.resolve())
         args.vision = True

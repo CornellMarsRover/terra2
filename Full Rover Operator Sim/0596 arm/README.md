@@ -30,7 +30,7 @@ Run `python arm_sim.py --ps4 --vision` to open the camera tracking window. It re
 - **Assist.** Click a detection in the tracker, then enable **Assist** in the arm window or press V. Motion while jogging toward or alongside the selection receives a correction up to 45% of the manual step, capped at 30 mm/s and scaled with the clutch. The correction drops out on stale frames, neutral input, and commands away from the selection. Right-click in the tracker to clear the target. Tag assistance uses the measured tag plane to correct sideways while you control the approach. It yields inside the 40 mm tag or 15 mm button standoff. YOLO boxes supply image bearing for lateral alignment. The status line distinguishes an assisted jog from an armed manual jog.
 - **YOLO.** Install the optional detector with `python -m pip install ultralytics`, then run `python arm_sim.py --ps4 --yolo-weights path/to/yolo11n.pt`. Inference runs on the CPU independently of the arm control loop. For rover pushbuttons, supply a checkpoint trained on that target class.
 
-The simulator reads the [0596 URDF](arm_0596_description/urdf/arm_0596.urdf) and draws the seven original STL meshes. It uploads the mesh buffers once and redraws on input and window events. Use `--skeleton` for a joint-axis view without loading CAD. The model is kinematic. The ±90° shoulder cap is a simulation setting, and the other limits follow the URDF. Hardware signs, flange datum, and any tool transform still need measurement. The contact guard does not simulate forces. Inertia, motor dynamics, compliance, and backlash still require a physical model.
+The simulator reads the [0596 URDF](arm_0596_description/urdf/arm_0596.urdf) and draws the seven original STL meshes. It uploads the mesh buffers once and redraws on input and window events. Use `--skeleton` for a joint-axis view without loading CAD. The model is kinematic. The ±90° shoulder cap is a simulation setting, and the other limits follow the URDF. Hardware signs, flange datum, and any tool transform still need measurement. The contact guard does not simulate forces. Inertia, motor dynamics, and compliance still require a physical model.
 
 ```sh
 python -m unittest test_arm_sim
@@ -38,6 +38,40 @@ python arm_sim.py --render-benchmark 240
 ```
 
 The render benchmark drives moving CAD views at the default 1100×660 resolution and reports elapsed time to the first frame, uncapped average FPS, and p95 frame time.
+
+## Test shoulder backlash
+
+Enable a 0.55° full gearbox gap and the loaded-flank and camera compensation:
+
+```sh
+python arm_sim.py --ps4 --shoulder-backlash-deg 0.55 --backlash-compensation camera
+```
+
+Select the button or a tag in the tracker and jog from the main window. The
+joint readout shows separate J2 encoder and simulated output angles. The camera
+renders from the output pose. The assist uses encoder-based camera kinematics
+and pixels to estimate the relative error. It ignores observations captured
+before a predicted flank change and drops stale targets. ROS joint states and
+the camera window's base-frame data describe the simulated output pose.
+
+Use `off` to disable compensation or `loaded` for the static offset alone.
+Use `--shoulder-bias-deg` to enter the signed measured output-minus-encoder
+offset. The default loaded offset is the model's home-side half-gap. Without
+`--shoulder-backlash-deg`, the regular sim starts with no gearbox play.
+
+```sh
+python arm_sim.py --backlash-benchmark
+python arm_sim.py --backlash-benchmark --shoulder-bias-deg 0.10
+```
+
+The benchmark defaults to 0.55° full play and fits a loaded offset from fixed
+board tags unless an offset is supplied. It compares lateral error at the
+first press, press count, missed button observations, and the static motion
+between gear flanks. A downward tool load seats the joint in this model.
+Near zero modeled torque, the output can stay inside the play. The reversal
+measurement is quasi-static, so it cannot predict overshoot. The scripted
+trial can use a button observation from earlier in the approach. Live assist
+requires a fresh observation and yields if the button leaves view.
 
 ## Run the standalone sim on ROS 2 Jazzy
 

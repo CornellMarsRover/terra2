@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import signal
 from time import perf_counter
 from pathlib import Path
 from warnings import catch_warnings, simplefilter
@@ -73,6 +74,13 @@ def run(args):
     view = View(arm, args.skeleton, camera=camera, camera_link=arm.links.index(args.camera_link),
                 show_camera=not args.no_wrist_camera, key_task=task, camera_size=camera_size)
     stream = ros = None
+    stop_requested = False
+    signal_handlers = {}
+
+    def request_stop(_signum, _frame):
+        nonlocal stop_requested
+        stop_requested = True
+
     try:
         if args.key_camera_benchmark:
             from arm_sim_key_camera_trial import run as key_vision_benchmark
@@ -90,8 +98,14 @@ def run(args):
                                   publish_poses=args.ros or task is not None, panel_fallback=not task and not args.no_panel_fallback)
         next_frame = next_state = 0.
         if args.ros:
+            from rclpy.signals import SignalHandlerOptions
+
             from arm_sim_ros import RosBridge, rclpy
-            rclpy.init(args=[])
+
+            # Stop the render loop before shutting down the ROS context.
+            for signum in (signal.SIGINT, signal.SIGTERM):
+                signal_handlers[signum] = signal.signal(signum, request_stop)
+            rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)
             ros = RosBridge(*camera_size, camera, arm, tag_size=.01 if task else MARKER_SIZE)
         gamepad = None
         if args.ps4:
@@ -293,7 +307,7 @@ def run(args):
 
         next_tick = perf_counter()
         tick_period = 1. / 60
-        while True:
+        while not stop_requested:
             changed = False
             events = pg.event.get() if gamepad or stream or upright_move or key_motion or ros or channel else (pg.event.wait(), *pg.event.get())
             redraw = bool(events)
@@ -626,6 +640,8 @@ def run(args):
             stream.close()
         if ros:
             ros.close()
+        for signum, handler in signal_handlers.items():
+            signal.signal(signum, handler)
         view.close()
         if recording is not None:
             from arm_sim_key_trace import save

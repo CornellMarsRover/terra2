@@ -9,6 +9,10 @@ from scipy.spatial.transform import Rotation
 
 
 DESCRIPTION = Path(__file__).with_name("arm_0596_description")
+if not DESCRIPTION.is_dir():
+    from ament_index_python.packages import get_package_share_directory
+
+    DESCRIPTION = Path(get_package_share_directory("arm_0596_description"))
 URDF = DESCRIPTION / "urdf" / "arm_0596.urdf"
 POSITION_TOL = 0.00015
 ANGLE_TOL = np.deg2rad(0.075)

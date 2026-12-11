@@ -12,7 +12,6 @@ from arm_sim_yolo import ObjectDetector
 
 
 WINDOW = "Terra | Arm Camera Tag Tracking"
-STREAM_HZ = 15
 
 
 class TagDetector:
@@ -20,18 +19,21 @@ class TagDetector:
         focal = height / (2 * np.tan(np.deg2rad(vertical_fov) / 2))
         self.intrinsics = np.array([[focal, 0, (width - 1) / 2],
                                     [0, focal, (height - 1) / 2], [0, 0, 1]])
-        parameters = cv2.aruco.DetectorParameters()
-        parameters.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_APRILTAG
-        self.detector = cv2.aruco.ArucoDetector(
-            cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), parameters
-        )
+        aruco = cv2.aruco
+        parameters = (aruco.DetectorParameters() if hasattr(aruco, "ArucoDetector")
+                      else aruco.DetectorParameters_create())
+        parameters.cornerRefinementMethod = aruco.CORNER_REFINE_APRILTAG
+        dictionary = aruco.getPredefinedDictionary(aruco.DICT_4X4_50)
+        self.detector = (aruco.ArucoDetector(dictionary, parameters).detectMarkers
+                         if hasattr(aruco, "ArucoDetector") else
+                         lambda gray: aruco.detectMarkers(gray, dictionary, parameters=parameters))
         half = tag_size / 2
         self.square = np.array([[-half, half, 0], [half, half, 0],
                                 [half, -half, 0], [-half, -half, 0]])
 
-    def detect(self, gray):
+    def detect(self, gray, include_rotation=False):
         """Return IDs and optical-frame poses using only image pixels and calibration."""
-        corners, ids, _ = self.detector.detectMarkers(gray)
+        corners, ids, _ = self.detector(gray)
         if ids is None:
             return []
         detections = []
@@ -50,10 +52,11 @@ class TagDetector:
                 residual = reprojected.reshape(4, 2) - corner.reshape(4, 2)
                 error = np.sqrt(np.mean(np.sum(residual**2, axis=1)))
                 if np.isfinite(error):
-                    candidates.append((error, xyz))
+                    candidates.append((error, xyz, rotation))
             if candidates:
-                error, xyz = min(candidates, key=lambda item: item[0])
-                detections.append((int(tag_id), corner, xyz, error))
+                error, xyz, rotation = min(candidates, key=lambda item: item[0])
+                detection = (int(tag_id), corner, xyz, error)
+                detections.append((*detection, rotation) if include_rotation else detection)
         return sorted(detections, key=lambda item: item[0])
 
 
@@ -91,7 +94,7 @@ def publish_latest(queue, value):
             pass
 
 
-def display_stream(frames, targets, stop, width, height, vertical_fov, tag_size, weights):
+def display_stream(frames, targets, poses, stop, width, height, vertical_fov, tag_size, weights):
     detector = TagDetector(width, height, vertical_fov, tag_size)
     objects = ObjectDetector(weights)
     cv2.setNumThreads(1)
@@ -130,13 +133,20 @@ def display_stream(frames, targets, stop, width, height, vertical_fov, tag_size,
                     objects.submit((bgr, (captured_at, lens_base, camera_in_base)))
                     next_object_frame = now + .20
                 visible = []
-                for tag_id, corner, optical_xyz, error in detector.detect(gray):
+                pose_array = []
+                optical = camera_in_base[:, [1, 2, 0]] * [-1, -1, 1]
+                for tag_id, corner, optical_xyz, error, rotation in detector.detect(gray, include_rotation=True):
                     outline = corner.reshape(4, 2)
                     box = np.r_[outline.min(axis=0), outline.max(axis=0)]
                     label = BUTTON_LABEL if tag_id == 42 else f"Tag {tag_id}"
                     xyz = tag_in_base(optical_xyz, lens_base, camera_in_base)
-                    visible.append(Target(label, box, Observation(captured_at, label, lens_base, xyz),
-                                          outline, error))
+                    rotation_base = optical @ rotation
+                    if error <= .75:
+                        visible.append(Target(label, box, Observation(
+                            captured_at, label, lens_base, xyz, normal=rotation_base[:, 2]), outline, error))
+                        pose_array.append((tag_id, xyz, rotation_base))
+                if poses is not None:
+                    publish_latest(poses, (captured_at, pose_array))
                 if objects.result is not None:
                     (stamp, origin, frame), boxes = objects.result
                     # Suppress an older box if the moving camera no longer matches its image.
@@ -198,13 +208,14 @@ def display_stream(frames, targets, stop, width, height, vertical_fov, tag_size,
 
 
 class VisionStream:
-    def __init__(self, width, height, vertical_fov, tag_size, weights=None):
+    def __init__(self, width, height, vertical_fov, tag_size, weights=None, publish_poses=False):
         context = mp.get_context("spawn")
         self.frames = context.Queue(maxsize=1)
         self.targets = context.Queue(maxsize=1)
+        self.poses = context.Queue(maxsize=1) if publish_poses else None
         self.stop = context.Event()
         self.process = context.Process(
-            target=display_stream, args=(self.frames, self.targets, self.stop, width, height,
+            target=display_stream, args=(self.frames, self.targets, self.poses, self.stop, width, height,
                                          vertical_fov, tag_size, weights),
             daemon=True,
         )
@@ -214,16 +225,21 @@ class VisionStream:
         return self.process.is_alive()
 
     def send(self, frame):
-        try:
-            self.frames.put_nowait(frame)
-        except Full:
-            pass  # Bound the latency and never wait on the vision window.
+        publish_latest(self.frames, frame)
 
     def read_target(self, previous):
         try:
             return self.targets.get_nowait()
         except Empty:
             return previous
+
+    def read_poses(self):
+        if self.poses is None:
+            return None
+        try:
+            return self.poses.get_nowait()
+        except Empty:
+            return None
 
     def close(self):
         self.stop.set()
@@ -234,3 +250,5 @@ class VisionStream:
         self.frames.cancel_join_thread()
         self.frames.close()
         self.targets.close()
+        if self.poses is not None:
+            self.poses.close()

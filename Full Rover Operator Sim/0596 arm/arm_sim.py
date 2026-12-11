@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Run the standalone Terra 0596 arm simulator."""
 
 import argparse
@@ -12,7 +13,8 @@ from scipy.spatial.transform import Rotation
 
 from arm_sim_model import Arm0596, cylindrical_jog
 from arm_sim_assist import CLUTCH_SCALE, MAX_OBSERVATION_AGE, blend_jog, smooth_observation
-from arm_sim_control import JogRamp, cylindrical_alternatives, solve_forearm_jog
+from arm_sim_control import JogRamp, solve_forearm_jog
+from arm_sim_contact import PracticeButton, guarded_motion
 from arm_sim_camera import (
     DEFAULT_CAMERA_FOV, DEFAULT_CAMERA_LINK, DEFAULT_CAMERA_RPY, DEFAULT_CAMERA_XYZ, ArmCamera,
     stop_at_panel,
@@ -24,7 +26,7 @@ MODES = ("Forearm-aligned jog", "Hold tool attitude", "Rotate tool")
 
 def run(args):
     from arm_sim_view import (
-        ASSIST_BUTTON, CLUTCH_BUTTON, FEED_RECT, SLIDER_ROW, SLIDER_START,
+        ASSIST_BUTTON, CLUTCH_BUTTON, FEED_HZ, FEED_RECT, SLIDER_ROW, SLIDER_START,
         SLIDER_WIDTH, SLIDER_Y, UPRIGHT_BUTTON, VIEW, View, gl, pg,
     )
 
@@ -35,13 +37,18 @@ def run(args):
         os.environ.setdefault("SDL_VIDEO_WINDOW_POS", "12,70")
     view = View(arm, args.skeleton, camera=camera, camera_link=arm.links.index(args.camera_link),
                 show_camera=not args.no_wrist_camera)
-    stream = None
+    stream = ros = None
     try:
         if args.vision:
             from arm_sim_camera import MARKER_SIZE
-            from arm_sim_vision import STREAM_HZ, VisionStream
-            stream = VisionStream(*FEED_RECT[2:], camera.fov, MARKER_SIZE, args.yolo_weights)
-            next_frame = 0.
+            from arm_sim_vision import VisionStream
+            stream = VisionStream(*FEED_RECT[2:], camera.fov, MARKER_SIZE, args.yolo_weights,
+                                  publish_poses=args.ros)
+        next_frame = next_state = 0.
+        if args.ros:
+            from arm_sim_ros import RosBridge, rclpy
+            rclpy.init(args=[])
+            ros = RosBridge(*FEED_RECT[2:], camera, arm)
         gamepad = None
         if args.ps4:
             from arm_sim_gamepad import Gamepad
@@ -53,6 +60,7 @@ def run(args):
         observation = None
         pg.key.set_repeat(250, 70)
         q = np.zeros(6)
+        button = PracticeButton()
         upright = arm.upright_pose()
         upright_move = None
         mode = 0
@@ -66,23 +74,37 @@ def run(args):
             pg.K_PAGEUP: (2, 1), pg.K_PAGEDOWN: (2, -1),
         }
 
+        def move(goal):
+            nonlocal q
+            q, blocked = guarded_motion(arm, q, goal)
+            return blocked
+
+        def start_upright():
+            delta, duration = arm.joint_move(q, upright)
+            return q.copy(), delta, perf_counter(), duration
+
         def slider(index, x):
             fraction = np.clip((x - VIEW - SLIDER_START) / SLIDER_WIDTH, 0., 1.)
             limit = np.pi / 2 if index == 1 else np.pi
-            q[index] = arm.zero[index] + (2 * fraction - 1) * limit
+            goal = q.copy()
+            goal[index] = arm.zero[index] + (2 * fraction - 1) * limit
+            return move(arm.bound(goal))
 
         def draw(fine=False, capture=False):
             with catch_warnings():
                 simplefilter("ignore", UserWarning)  # Euler readout at gimbal lock.
                 rpy = Rotation.from_matrix(attitude).as_euler("xyz", degrees=True)
             step = ("0.25°" if fine else "2°") if mode == 2 else ("1 mm" if fine else "5 mm")
-            captured_at = perf_counter() if capture else None
             packet = view.draw_scene(links, point, attitude, target, capture=capture)
             label = observation.label if observation is not None else ""
             view.draw_panel(arm.display_angles(q), point, rpy, MODES[mode], step, status,
-                            gamepad_status, clutch, assist, label, upright_move is not None)
-            if capture:
-                stream.send((captured_at, *packet))
+                            gamepad_status, clutch, assist, label, upright_move is not None,
+                            button.presses)
+            if packet is not None:
+                if stream:
+                    stream.send(packet)
+                if ros:
+                    ros.send_image(packet)
 
         draw()
         if args.screenshot:
@@ -113,11 +135,24 @@ def run(args):
         if args.screenshot:
             return
 
-        last_tick = perf_counter()
+        next_tick = perf_counter()
+        tick_period = 1. / 60
         while True:
             changed = False
-            events = pg.event.get() if gamepad or stream or upright_move else (pg.event.wait(), *pg.event.get())
+            events = pg.event.get() if gamepad or stream or upright_move or ros else (pg.event.wait(), *pg.event.get())
             redraw = bool(events)
+            if ros:
+                ros.spin()
+                poses = stream.read_poses() if stream else None
+                if poses is not None:
+                    ros.send_tags(poses)
+                if ros.clutch is not None:
+                    clutch, ros.clutch = ros.clutch, None
+                    redraw = True
+                if ros.upright:
+                    ros.upright = False
+                    upright_move, target, status = start_upright(), None, "Moving to upright preset"
+                    redraw = True
             previous_observation = observation
             observation = stream.read_target(observation) if stream and stream.alive() else None
             if observation is not None and perf_counter() - observation.captured_at > MAX_OBSERVATION_AGE:
@@ -144,8 +179,7 @@ def run(args):
                         if upright_move:
                             upright_move, status = None, "Upright move stopped"
                         else:
-                            delta, duration = arm.joint_move(q, upright)
-                            upright_move = q.copy(), delta, perf_counter(), duration
+                            upright_move = start_upright()
                             dragging, target, status = None, None, "Moving to upright preset"
                         continue
                     if pg.Rect(CLUTCH_BUTTON).collidepoint(x - VIEW, y):
@@ -162,16 +196,16 @@ def run(args):
                     ):
                         upright_move = None
                         dragging = row
-                        slider(row, x)
-                        changed, target, status = True, None, "Joint control"
+                        blocked = slider(row, x)
+                        changed, target, status = True, None, "Contact limit" if blocked else "Joint control"
                 elif event.type == pg.MOUSEMOTION and dragging is not None:
-                    slider(dragging, event.pos[0])
-                    changed, target, status = True, None, "Joint control"
+                    blocked = slider(dragging, event.pos[0])
+                    changed, target, status = True, None, "Contact limit" if blocked else "Joint control"
                 elif event.type == pg.KEYDOWN and pg.key.get_focused():
                     if event.key == pg.K_HOME:
                         upright_move = None
-                        q = np.zeros(6)
-                        changed, target, status = True, None, "CAD home"
+                        blocked = move(np.zeros(6))
+                        changed, target, status = True, None, "Contact limit" if blocked else "CAD home"
                     elif event.key == pg.K_TAB:
                         mode = (mode + 1) % len(MODES)
                         target, status = None, ""
@@ -215,29 +249,38 @@ def run(args):
                             if not solution.converged and nudged is not target:
                                 solution = arm.solve(target, q, desired, **settings)
                         if solution is not None and solution.converged:
-                            q = solution.q
+                            blocked = move(solution.q)
                             changed = True
-                            status = "Assisted jog" if assisted else (
-                                "Panel contact" if contact else
-                                "Reach or speed limit · reduced jog" if limited else "Target reached")
+                            status = "Panel contact" if blocked or contact else ("Assisted jog" if assisted else
+                                "Reach or speed limit · reduced jog" if limited else
+                                "Assist armed · manual jog" if assist and mode != 2 else "Target reached")
                         else:
                             status = "Target blocked"
             if changed:
                 links, point, attitude, _ = arm.forward(q)
-            if gamepad:
-                now = perf_counter()
-                elapsed = min(now - last_tick, 0.05)
-                last_tick = now
-                next_status, command, toggle = gamepad.read(pg.key.get_focused())
+            now = perf_counter()
+            if (gamepad or ros) and now >= next_tick:
+                ticks = min(3, int((now - next_tick) / tick_period) + 1)
+                next_tick += ticks * tick_period
+                if next_tick <= now:
+                    next_tick = now + tick_period
+                elapsed = tick_period
+                if gamepad:
+                    next_status, command, toggle = gamepad.read(pg.key.get_focused())
+                else:
+                    command = ros.read()
+                    next_status, toggle = "ROS 2 jog" if command else "ROS 2 jog idle", False
                 if toggle:
                     clutch = not clutch
                     redraw = True
                 redraw |= next_status != gamepad_status
                 gamepad_status = next_status
-                command = ramp.update(command, elapsed)
-                if command is not None:
+                for _ in range(ticks):
+                    shaped = ramp.update(command, elapsed)
+                    if shaped is None:
+                        break
                     upright_move = None
-                    jog, forearm_roll = command
+                    jog, forearm_roll = shaped
                     dt = elapsed * (CLUTCH_SCALE if clutch else 1.)
                     pivot = arm.offsets[0, :2]
                     manual = cylindrical_jog(point, pivot, jog, dt)
@@ -247,17 +290,13 @@ def run(args):
                     start[3] += forearm_roll * (np.deg2rad(70) * dt)
                     nudged = stop_at_panel(
                         point, blend_jog(point, target, observation, dt, now)) if assist else target
-                    alternatives = tuple(stop_at_panel(point, goal) for goal in
-                                         cylindrical_alternatives(point, pivot, jog, dt))
-                    if forearm_roll and jog.any():
-                        alternatives += (point,)
                     solution, assisted, limited = solve_forearm_jog(
-                        arm, start, point, target, nudged, dt, alternatives)
+                        arm, start, point, target, nudged, dt)
                     if solution is not None:
-                        q = solution.q
-                        status = "Assisted jog" if assisted else (
-                            "Panel contact" if contact else
-                            "Reach or speed limit · reduced jog" if limited else "Controller jog")
+                        blocked = move(solution.q)
+                        status = "Panel contact" if blocked or contact else ("Assisted jog" if assisted else
+                            "Reach or speed limit — reduced jog" if limited else
+                            "Assist armed · manual jog" if assist else "Controller jog")
                     else:
                         status = "Target blocked"
                     links, point, attitude, _ = arm.forward(q)
@@ -266,27 +305,33 @@ def run(args):
                 start, delta, started_at, duration = upright_move
                 progress = min(1., (perf_counter() - started_at) / duration)
                 smooth = progress**3 * (10 + progress * (-15 + 6 * progress))
-                q = arm.bound(start + smooth * delta)
+                blocked = move(arm.bound(start + smooth * delta))
                 links, point, attitude, _ = arm.forward(q)
                 redraw = True
-                if progress == 1.:
+                if blocked:
+                    upright_move, status = None, "Upright move blocked by contact"
+                elif progress == 1.:
                     upright_move, status = None, "Upright preset reached"
-            capture = False
-            if stream:
-                if not stream.alive():
-                    stream.close()
-                    stream = None
-                elif perf_counter() >= next_frame:
-                    capture = True
-                    next_frame = perf_counter() + 1. / STREAM_HZ
-            if redraw or capture:
+            button.update(point)
+            if ros and now >= next_state:
+                ros.send_state(q, links, button.presses)
+                next_state = now + 1. / 30
+            if stream and not stream.alive():
+                stream.close()
+                stream = None
+            capture = bool((stream or ros) and now >= next_frame)
+            if capture:
+                next_frame = max(next_frame + 1. / FEED_HZ, now)
+            if redraw or capture or view.pending_camera:
                 draw(bool(pg.key.get_mods() & pg.KMOD_SHIFT), capture)
                 view.present()
-            elif gamepad or stream:
+            elif gamepad or stream or ros:
                 view.clock.tick(60)
     finally:
         if stream:
             stream.close()
+        if ros:
+            ros.close()
         view.close()
 
 
@@ -298,6 +343,7 @@ def main():
                         metavar=("ROLL", "PITCH", "YAW"), help="tool rotation relative to flange, degrees")
     parser.add_argument("--skeleton", action="store_true", help="display the joint chain without CAD")
     parser.add_argument("--ps4", action="store_true", help="enable DualShock gamepad controls")
+    parser.add_argument("--ros", action="store_true", help="enable ROS 2 jog, camera, and joint state interfaces")
     parser.add_argument("--vision", action="store_true", help="open the pixel-based ArUco tracking window")
     parser.add_argument("--yolo-weights", type=Path, help="local YOLO detection checkpoint (.pt or .onnx)")
     parser.add_argument("--camera-link", default=DEFAULT_CAMERA_LINK,

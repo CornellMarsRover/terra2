@@ -2,9 +2,11 @@
 
 from ctypes import c_void_p
 from pathlib import Path
+from time import perf_counter
 import numpy as np
 import pygame as pg
 from OpenGL import GL as gl
+from OpenGL.raw.GL.VERSION.GL_1_0 import glReadPixels as read_pixels
 from OpenGL.GLU import gluLookAt, gluPerspective
 from arm_sim_camera import (
     BOARD_X, BOARD_Y, BOARD_Z, BUTTON_Z, BUTTON_START, BUTTON_TRAVEL, BUTTON_CONTACT_RADIUS,
@@ -27,6 +29,7 @@ CLUTCH_BUTTON = (24, 76, 130, 23)
 ASSIST_BUTTON = (162, 76, 142, 23)
 UPRIGHT_BUTTON = (24, 452, 280, 23)
 FEED_RECT = (16, 16, 320, 240)
+FEED_HZ = 15
 
 
 class View:
@@ -58,6 +61,13 @@ class View:
             (visual, *self.upload(visual.path)) for visual in model.visuals
         ]
         self.panel_key = None
+        self.panel_next = 0.
+        self.feed_texture = self.feed_fbo = self.feed_depth = self.feed_pbo = None
+        self.pending_camera = None
+        self.feed_rendered = False
+        self.next_feed = 0.
+        if camera:
+            self.init_feed()
 
     @staticmethod
     def make_texture(surface):
@@ -104,12 +114,39 @@ class View:
     def zoom(self, wheel):
         self.distance = float(np.clip(self.distance * 0.90**wheel, 0.55, 4.0))
 
+    def init_feed(self):
+        width, height = FEED_RECT[2:]
+        self.feed_texture = self.make_texture(pg.Surface((width, height)))
+        self.feed_depth = gl.glGenRenderbuffers(1)
+        gl.glBindRenderbuffer(gl.GL_RENDERBUFFER, self.feed_depth)
+        gl.glRenderbufferStorage(gl.GL_RENDERBUFFER, gl.GL_DEPTH_COMPONENT24, width, height)
+        self.feed_fbo = gl.glGenFramebuffers(1)
+        gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, self.feed_fbo)
+        gl.glFramebufferTexture2D(gl.GL_FRAMEBUFFER, gl.GL_COLOR_ATTACHMENT0,
+                                  gl.GL_TEXTURE_2D, self.feed_texture, 0)
+        gl.glFramebufferRenderbuffer(gl.GL_FRAMEBUFFER, gl.GL_DEPTH_ATTACHMENT,
+                                     gl.GL_RENDERBUFFER, self.feed_depth)
+        ready = gl.glCheckFramebufferStatus(gl.GL_FRAMEBUFFER)
+        gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, 0)
+        if ready != gl.GL_FRAMEBUFFER_COMPLETE:
+            raise RuntimeError(f"Camera framebuffer incomplete ({ready})")
+        if gl.glFenceSync and gl.glClientWaitSync:
+            self.feed_pbo = gl.glGenBuffers(1)
+            gl.glBindBuffer(gl.GL_PIXEL_PACK_BUFFER, self.feed_pbo)
+            gl.glBufferData(gl.GL_PIXEL_PACK_BUFFER, width * height * 3, None, gl.GL_STREAM_READ)
+            gl.glBindBuffer(gl.GL_PIXEL_PACK_BUFFER, 0)
+
     def draw_scene(self, links, point, attitude, target, capture=False):
+        packet = self.poll_camera()
         lens, camera_frame = self.camera.pose(links[self.camera_link]) if self.camera else (None, None)
-        packet = None
-        if capture and not self.show_camera:
-            self.draw_feed(links, point, lens, camera_frame, capture=True)
-            packet = self.camera_packet(lens, camera_frame)
+        now = perf_counter()
+        if self.camera and (capture or self.show_camera and now >= self.next_feed):
+            self.draw_feed(links, point, lens, camera_frame)
+            self.next_feed = now + 1 / FEED_HZ
+            if capture and self.pending_camera is None:
+                new_packet = self.capture_camera(now, lens, camera_frame)
+                if new_packet is not None:
+                    packet = new_packet
         gl.glClear(gl.GL_COLOR_BUFFER_BIT | gl.GL_DEPTH_BUFFER_BIT)
         azimuth, elevation = np.deg2rad((self.azimuth, self.elevation))
         center = np.array([0.13, 0, 0.38])
@@ -122,18 +159,54 @@ class View:
         if self.camera:
             self.camera_outline(lens, camera_frame)
         self.draw_axes(point, attitude, target)
-        if self.camera and self.show_camera:
-            self.draw_feed(links, point, lens, camera_frame)
-            if capture:
-                packet = self.camera_packet(lens, camera_frame)
+        if self.feed_rendered and self.show_camera:
+            self.draw_texture(self.feed_texture, FEED_RECT)
+            x, y, width, height = FEED_RECT
+            self.draw_texture(self.feed_caption, (x, y + height, width, 24))
         return packet
 
+    def capture_camera(self, stamp, lens, frame):
+        width, height = FEED_RECT[2:]
+        gl.glBindFramebuffer(gl.GL_READ_FRAMEBUFFER, self.feed_fbo)
+        try:
+            if self.feed_pbo:
+                gl.glBindBuffer(gl.GL_PIXEL_PACK_BUFFER, self.feed_pbo)
+                try:
+                    read_pixels(0, 0, width, height, gl.GL_RGB, gl.GL_UNSIGNED_BYTE, c_void_p(0))
+                    fence = gl.glFenceSync(gl.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+                    self.pending_camera = fence, stamp, lens, frame
+                finally:
+                    gl.glBindBuffer(gl.GL_PIXEL_PACK_BUFFER, 0)
+                return None
+            raw = gl.glReadPixels(0, 0, width, height, gl.GL_RGB, gl.GL_UNSIGNED_BYTE)
+            return self.camera_packet(raw, stamp, lens, frame)
+        finally:
+            gl.glBindFramebuffer(gl.GL_READ_FRAMEBUFFER, 0)
+
+    def poll_camera(self):
+        if self.pending_camera is None:
+            return None
+        fence, stamp, lens, frame = self.pending_camera
+        result = gl.glClientWaitSync(fence, gl.GL_SYNC_FLUSH_COMMANDS_BIT, 0)
+        if result == gl.GL_TIMEOUT_EXPIRED:
+            return None
+        gl.glDeleteSync(fence)
+        self.pending_camera = None
+        if result == gl.GL_WAIT_FAILED:
+            raise RuntimeError("Camera GPU readback failed")
+        gl.glBindBuffer(gl.GL_PIXEL_PACK_BUFFER, self.feed_pbo)
+        try:
+            width, height = FEED_RECT[2:]
+            raw = gl.glGetBufferSubData(gl.GL_PIXEL_PACK_BUFFER, 0, width * height * 3)
+        finally:
+            gl.glBindBuffer(gl.GL_PIXEL_PACK_BUFFER, 0)
+        return self.camera_packet(raw, stamp, lens, frame)
+
     @staticmethod
-    def camera_packet(lens, camera_frame):
-        x, y, width, height = FEED_RECT
-        raw = gl.glReadPixels(x, y, width, height, gl.GL_RGB, gl.GL_UNSIGNED_BYTE)
+    def camera_packet(raw, stamp, lens, frame):
+        width, height = FEED_RECT[2:]
         pixels = np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 3)[::-1].tobytes()
-        return pixels, lens, camera_frame
+        return stamp, pixels, lens, frame
 
     @staticmethod
     def set_view(rect, fov, eye, aim, up):
@@ -146,22 +219,17 @@ class View:
         gl.glLoadIdentity()
         gluLookAt(*eye, *aim, *up)
 
-    def draw_feed(self, links, point, lens, frame, capture=False):
+    def draw_feed(self, links, point, lens, frame):
         forward, up = frame[:, 0], frame[:, 2]
-        x, y, width, height = FEED_RECT
-        gl.glEnable(gl.GL_SCISSOR_TEST)
-        gl.glScissor(x - 1, y - 1, width + 2, height + 26)
-        gl.glClearColor(.29, .38, .40, 1)
-        gl.glClear(gl.GL_COLOR_BUFFER_BIT)
-        gl.glClearColor(.091, .120, .141, 1)
-        gl.glScissor(x, y, width, height)
-        gl.glClear(gl.GL_COLOR_BUFFER_BIT | gl.GL_DEPTH_BUFFER_BIT)
-        self.set_view(FEED_RECT, self.camera.fov, lens, lens + forward, up)
-        self.draw_world(links, point, (lens, forward))
+        gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, self.feed_fbo)
+        try:
+            gl.glClear(gl.GL_COLOR_BUFFER_BIT | gl.GL_DEPTH_BUFFER_BIT)
+            self.set_view((0, 0, *FEED_RECT[2:]), self.camera.fov, lens, lens + forward, up)
+            self.draw_world(links, point, (lens, forward))
+        finally:
+            gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, 0)
         gl.glDisable(gl.GL_DEPTH_TEST)
-        gl.glDisable(gl.GL_SCISSOR_TEST)
-        if not capture:
-            self.draw_texture(self.feed_caption, (x, y + height, width, 24))
+        self.feed_rendered = True
 
     def draw_world(self, links, point, camera=None):
         gl.glLightfv(gl.GL_LIGHT0, gl.GL_POSITION, (-0.3, -0.7, 1.6, 0))
@@ -294,11 +362,14 @@ class View:
         gl.glLineWidth(1)
 
     def draw_panel(self, angles, point, rpy, mode, step, status, gamepad_status="",
-                   clutch=False, assist=False, target_label="", moving_upright=False):
+                   clutch=False, assist=False, target_label="", moving_upright=False, presses=0):
         key = (tuple(angles.round(1)), tuple(point.round(4)), tuple(rpy.round(1)), mode,
-               step, status, gamepad_status, clutch, assist, target_label, moving_upright)
-        if key != self.panel_key:
+               step, status, gamepad_status, clutch, assist, target_label, moving_upright, presses)
+        now = perf_counter()
+        feedback_changed = self.panel_key is None or key[3:] != self.panel_key[3:]
+        if feedback_changed or key != self.panel_key and now >= self.panel_next:
             self.panel_key = key
+            self.panel_next = now + 1. / 20
             self.panel.fill(PANEL)
             label = self.label
             label("CORNELL MARS ROVER", 24, 24, MUTED)
@@ -350,7 +421,7 @@ class View:
                 label("Right drag orbit    Scroll zoom", 24, 553)
                 label(status, 24, 590, INK)
             if self.camera:
-                label("C toggles arm-camera feed", 24, 572 if not gamepad_status else 589, MUTED)
+                label(f"C toggles feed   •   Panel presses {presses}", 24, 572 if not gamepad_status else 589, MUTED)
             gl.glBindTexture(gl.GL_TEXTURE_2D, self.texture)
             gl.glTexSubImage2D(
                 gl.GL_TEXTURE_2D, 0, 0, 0, SIDEBAR, HEIGHT, gl.GL_RGBA,
@@ -387,4 +458,6 @@ class View:
         self.clock.tick(cap)
 
     def close(self):
+        if self.pending_camera:
+            gl.glDeleteSync(self.pending_camera[0])
         pg.quit()

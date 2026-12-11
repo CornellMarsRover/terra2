@@ -12,25 +12,25 @@ python arm_sim.py
 
 - Drag a joint slider for FK. Home restores the exported CAD pose. The J2 readout is relative to vertical, so J2 reads about −13.4° at CAD home.
 - Use the arrows for base-frame X/Y and Page Up or Page Down for Z. Hold Shift to jog by 1 mm instead of 5 mm. In position mode, J4 and J6 stay fixed during Cartesian jogs.
-- Press Tab to cycle through position jog, translation with tool attitude held, and rotation about the base-frame X/Y/Z axes with the tool position held. Rotation jogs are 2° or 0.25° with Shift. If a jog fails to converge within tolerance, the displayed joints stay at the last accepted state.
+- Press Tab to cycle through position jog, translation with tool attitude held, and rotation about the base-frame X/Y/Z axes with the tool position held. Rotation jogs are 2° or 0.25° with Shift. The position jog reduces infeasible steps at the limits. Attitude and rotation jogs keep the last accepted pose if IK fails.
 - Right-drag to orbit and scroll to zoom. The red, green, and blue axes denote X, Y, and Z. The yellow cross shows the requested point.
 
 The tool frame defaults to the URDF wrist flange. To supply a measured flange-to-tool transform, pass `--tcp X Y Z` in metres and `--tcp-rpy ROLL PITCH YAW` in degrees. The simulator applies the URDF rotation convention, with roll about X, pitch about Y, and yaw about Z.
 
-The arm-camera inset renders a 320×240 pinhole view with the CAD arm and two panel tags (IDs 12 and 27) and a red practice button with an ArUco target (ID 42). Press C to show or hide the feed. The lens pose is estimated from the CAD lens and mount beside the Raspberry Pi on `upper_arm_link`. It moves with J4, while J5 and J6 move downstream of the camera. The vertical field of view defaults to 66°. Use `--camera-link`, `--camera-xyz`, `--camera-rpy`, and `--camera-vfov` for alternate or calibrated settings. Camera XYZ is in metres relative to the selected link. Camera RPY rotates the forward and up vectors, which start at +X and +Z.
+The arm-camera inset reuses a 15 Hz offscreen 320×240 pinhole view with the CAD arm and two panel tags (IDs 12 and 27) and a red practice button with an ArUco target (ID 42). Press C to show or hide the feed. The lens pose is estimated from the CAD lens and mount beside the Raspberry Pi on `upper_arm_link`. It moves with J4, while J5 and J6 move downstream of the camera. The vertical field of view defaults to 66°. Use `--camera-link`, `--camera-xyz`, `--camera-rpy`, and `--camera-vfov` for alternate or calibrated settings. Camera XYZ is in metres relative to the selected link. Camera RPY rotates the forward and up vectors, which start at +X and +Z.
 
-Add `--ps4` to enable a mapped PlayStation controller. Left stick changes azimuth (θ) and height (Z). Right stick changes radius (r) and rolls J4. Radius and azimuth are measured about the CAD J1 yaw axis. Pushing either stick up increases its corresponding height or radius. The D-pad also jogs height and J4. During normal jogging, J5 gradually aligns the wrist with the elbow-to-wrist link. This keeps the wrist pointed along the forearm while J4 remains under operator control.
+Add `--ps4` to enable a mapped PlayStation controller. Left stick changes azimuth (θ) and height (Z). Right stick changes radius (r) and rolls J4. Radius and azimuth are measured about the CAD J1 yaw axis. Pushing either stick up increases its corresponding height or radius. The D-pad also jogs height and J4. During jogging, J5 aligns the J6 roll axis with the J4 forearm roll axis. J4 stays under operator control.
 
-Run `python arm_sim.py --ps4 --vision` to open the camera tracking window. It receives up to 15 rendered RGB frames per second. ArUco decodes the tag ID from pixels, and square-marker PnP uses the camera intrinsics and the known 75 mm black square width to estimate its pose in the camera optical frame. The viewer separately uses the arm's camera transform from the same frame capture to display each tag center in arm-base XYZ. Frame packets carry no target positions or IDs. C hides the main-window inset while leaving the tracker running. Keep the simulator focused while driving.
+Run `python arm_sim.py --ps4 --vision` to open the camera tracking window. It receives up to 15 rendered RGB frames per second. ArUco decodes the tag ID from pixels, and square-marker PnP uses the camera intrinsics and the known 75 mm black square width to estimate its pose in the camera optical frame. The detector receives pixels and calibration. The viewer uses the capture-time camera pose to report arm-base coordinates. With OpenGL sync support, camera readback is asynchronous. C hides the main-window inset while leaving the tracker running. Keep the simulator focused while driving.
 
 - **Clutch.** Press R1 or click **Clutch** to toggle one-tenth speed for controller jogs and keyboard pose nudges. FK sliders set poses directly.
-- **Jog feel.** Small stick deflections have lower sensitivity. Starts ramp up, while releasing a stick or losing focus drops its motion command immediately. Forearm-aligned jogging caps the simulated joint speed at 100°/s before clutch scaling and reduces the step near reach limits. When a combined controller command cannot fit, it can continue along a feasible axis that the operator is still commanding.
-- **Practice contact.** Forward jogs stop the simulated tool center at the panel. The red button allows 10 mm of travel before its stop. This is a task-specific contact rule for jogging. Full CAD collision geometry and contact dynamics are outside this model.
+- **Jog feel.** Small stick deflections have lower sensitivity. Starts ramp up, while releasing a stick or losing focus drops its motion command immediately. Forearm-aligned jogging caps the simulated joint speed at 100°/s before clutch scaling and reduces the step near reach limits. A bounded differential IK step with one relinearization enforces the joint limit and speed box. The controller advances in fixed 60 Hz steps and limits catch-up after a long frame.
+- **Practice contact.** Jogging, sliders, Home, and the upright move share a swept motion guard. It uses approximate moving-link floor clearances, link centerlines near the panel, and a TCP panel/button stop. The button counts a press at 8 mm and rearms at 3 mm. Full mesh and self-collision are outside this approximation.
 - **Stand upright.** Click **Stand upright** below the joint sliders to move to the straight-up joint preset with a smooth joint-space ramp. Click again or use a manual motion input to stop the move. Home still restores the CAD export pose.
-- **Assist.** Click a detection in the tracker, then enable **Assist** in the arm window or press V. Motion while jogging toward or alongside the selection receives a correction up to 45% of the manual step, capped at 30 mm/s and scaled with the clutch. The correction drops out on stale frames, neutral input, and commands away from the selection. Right-click in the tracker to clear the target. Tag assistance uses a 40 mm standoff. The tagged practice button uses a 15 mm standoff and depresses when the simulated tool center reaches its face. YOLO boxes supply image bearing for lateral alignment.
+- **Assist.** Click a detection in the tracker, then enable **Assist** in the arm window or press V. Motion while jogging toward or alongside the selection receives a correction up to 45% of the manual step, capped at 30 mm/s and scaled with the clutch. The correction drops out on stale frames, neutral input, and commands away from the selection. Right-click in the tracker to clear the target. Tag assistance uses the measured tag plane to correct sideways while you control the approach. It yields inside the 40 mm tag or 15 mm button standoff. YOLO boxes supply image bearing for lateral alignment. The status line distinguishes an assisted jog from an armed manual jog.
 - **YOLO.** Install the optional detector with `python -m pip install ultralytics`, then run `python arm_sim.py --ps4 --yolo-weights path/to/yolo11n.pt`. Inference runs on the CPU independently of the arm control loop. For rover pushbuttons, supply a checkpoint trained on that target class.
 
-The simulator reads the [0596 URDF](arm_0596_description/urdf/arm_0596.urdf) and draws the seven original STL meshes. It uploads the mesh buffers once and redraws on input and window events. Use `--skeleton` for a joint-axis view without loading CAD. The model is kinematic. The ±90° shoulder cap is a simulation setting, and the other limits follow the URDF. Hardware signs, flange datum, and any tool transform still need measurement. The simulator does not model contacts, inertia, motor dynamics, or backlash.
+The simulator reads the [0596 URDF](arm_0596_description/urdf/arm_0596.urdf) and draws the seven original STL meshes. It uploads the mesh buffers once and redraws on input and window events. Use `--skeleton` for a joint-axis view without loading CAD. The model is kinematic. The ±90° shoulder cap is a simulation setting, and the other limits follow the URDF. Hardware signs, flange datum, and any tool transform still need measurement. The contact guard does not simulate forces. Inertia, motor dynamics, compliance, and backlash still require a physical model.
 
 ```sh
 python -m unittest test_arm_sim
@@ -38,6 +38,49 @@ python arm_sim.py --render-benchmark 240
 ```
 
 The render benchmark drives moving CAD views at the default 1100×660 resolution and reports elapsed time to the first frame, uncapped average FPS, and p95 frame time.
+
+## Run the standalone sim on ROS 2 Jazzy
+
+From the Terra root on Ubuntu 24.04 with Jazzy installed:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+rosdep install --from-paths src/terra_arm_sim "Full Rover Operator Sim/0596 arm/arm_0596_description" --ignore-src -r -y
+colcon build --packages-up-to terra_arm_sim --cmake-args -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+source install/local_setup.bash
+export ROS_DOMAIN_ID=179 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+ros2 run terra_arm_sim arm_sim --ros --vision
+```
+
+Add `--ps4` to use the local DualShock while publishing ROS state and camera
+data. With `--ps4` off, the ROS jog topic supplies the continuous jog input.
+The simulator publishes namespaced joint states, TF, and the raw arm camera.
+It has its own arm-base and optical frames. It does not publish a simulation
+clock or command any physical arm drivers.
+
+| Interface under `/arm0596_sim` | Type and use |
+| --- | --- |
+| `jog` | `geometry_msgs/msg/TwistStamped`. Use a fresh stamp. `linear.x` is radial speed, `linear.z` is height speed, `angular.z` is azimuth rate, and `angular.x` is J4 roll rate. Units are m/s and rad/s. Commands expire after 250 ms. |
+| `joint_states` | `sensor_msgs/msg/JointState` with `joint_1` through `joint_6`. The link TF tree is prefixed with `arm0596_sim/`. |
+| `camera/image_raw` and `camera/camera_info` | Matched RGB8 and pinhole calibration at the capture timestamp. Frame `arm0596_sim/camera_optical`. |
+| `camera/tags` | `visualization_msgs/msg/MarkerArray` with ArUco IDs and poses in arm base. Enable `--vision` to run the pixel tracker. |
+| `practice_button/press_count` | `std_msgs/msg/UInt32`. Number of completed practice presses in this session. |
+| `stand_upright` and `set_clutch` | `std_srvs/srv/Trigger` and `std_srvs/srv/SetBool`. |
+
+Check the camera and try a slow radial jog from a second terminal with the same
+ROS environment. Stopping the publisher lets the watchdog stop jogging.
+
+```bash
+ros2 topic hz /arm0596_sim/camera/image_raw
+ros2 topic pub -r 20 /arm0596_sim/jog geometry_msgs/msg/TwistStamped   '{header: auto, twist: {linear: {x: 0.02}}}'
+```
+
+The Jazzy package builds the C++ jog kernel and the desktop uses it when found
+in the sourced ament overlay. The NumPy fallback keeps the standalone command
+usable without ROS or a C++ compiler. For a standalone native build, compile
+`src/terra_arm_sim/arm_jog.cpp` as a C++17 shared library and set
+`TERRA_ARM_JOG_LIBRARY` to its path. The render loop and Ultralytics integration
+remain in Python.
 
 ## ROS and RViz reference
 

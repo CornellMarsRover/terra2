@@ -1,6 +1,7 @@
 """Regression checks for 0596 geometry, TCP and bounded pose IK."""
 
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -11,7 +12,9 @@ from arm_sim_camera import (
     DEFAULT_CAMERA_LINK, stop_at_panel,
 )
 from arm_sim_assist import CLUTCH_SCALE, Observation, blend_jog
-from arm_sim_control import JogRamp, cylindrical_alternatives, solve_forearm_jog, stick_response
+from arm_sim_contact import PracticeButton, guarded_motion, tool_penetration
+from arm_sim_control import JogRamp, solve_forearm_jog, stick_response
+from arm_sim_native import KERNEL, bounded_step
 from arm_sim_model import ANGLE_TOL, POSITION_TOL, URDF, Arm0596, cylindrical_jog
 
 
@@ -33,7 +36,7 @@ class ArmSimTests(unittest.TestCase):
         jog = np.array([1., .4, .5])
         target = cylindrical_jog(point, pivot, jog, dt)
         result, assisted, limited = solve_forearm_jog(
-            arm, start, point, target, target, dt, cylindrical_alternatives(point, pivot, jog, dt))
+            arm, start, point, target, target, dt)
         self.assertIsNotNone(result)
         self.assertTrue(limited)
         self.assertFalse(assisted)
@@ -51,6 +54,46 @@ class ArmSimTests(unittest.TestCase):
         outside = plain + [0., .3, 0.]
         free = outside + [.1, 0., 0.]
         self.assertIs(stop_at_panel(outside, free), free)
+
+    def test_motion_guard_blocks_ground_and_detects_lateral_panel_entry(self):
+        arm = Arm0596()
+        goal = arm.bound(np.deg2rad([0., -76.61, -171., 0., -.556, 0.]))
+        self.assertLess(arm.forward(goal)[1][2], -.35)
+        safe, stopped = guarded_motion(arm, np.zeros(6), goal)
+        self.assertTrue(stopped)
+        self.assertGreater(arm.forward(safe)[1][2], 0.)
+        self.assertEqual(tool_penetration([.548, -.005, .61]), 0.)
+        self.assertGreater(tool_penetration([.548, .01, .61]), 0.)
+
+    def test_button_counts_once_until_released(self):
+        button = PracticeButton()
+        for depth in (.0, .007, .008, .010, .005, .010):
+            button.update([BUTTON_START + depth, BOARD_Y, BUTTON_Z])
+        self.assertEqual(button.presses, 1)
+        button.update([BUTTON_START + .002, BOARD_Y, BUTTON_Z])
+        button.update([BUTTON_START + .010, BOARD_Y, BUTTON_Z])
+        self.assertEqual(button.presses, 2)
+
+    def test_tag_normal_assist_preserves_operator_approach(self):
+        point = np.zeros(3)
+        target = np.array([.002, 0., 0.])
+        tag = Observation(1., "Tag 12", point, np.array([.2, .1, 0.]),
+                          normal=np.array([1., 0., 0.]))
+        adjusted = blend_jog(point, target, tag, .02, 1.1)
+        self.assertEqual(adjusted[0], target[0])
+        self.assertGreater(adjusted[1], 0.)
+
+    @unittest.skipIf(KERNEL is None, "native library not installed")
+    def test_native_jog_matches_numpy_fallback(self):
+        rng = np.random.default_rng(596)
+        for _ in range(100):
+            j, error = rng.normal(size=(3, 3)), rng.normal(size=3)
+            lower, upper = rng.uniform(-.1, 0., 3), rng.uniform(0., .1, 3)
+            native = bounded_step(j, error, lower, upper)
+            with patch("arm_sim_native.KERNEL", None):
+                fallback = bounded_step(j, error, lower, upper)
+            np.testing.assert_allclose(native, fallback, atol=1e-12)
+            self.assertTrue(np.all((native >= lower) & (native <= upper)))
 
     def test_clutch_changes_small_jogs_by_ten_without_ik_deadband(self):
         arm = Arm0596()

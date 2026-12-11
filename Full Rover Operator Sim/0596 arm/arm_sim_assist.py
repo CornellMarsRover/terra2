@@ -17,6 +17,7 @@ class Observation:
     origin: np.ndarray
     target: np.ndarray
     bearing_only: bool = False
+    normal: np.ndarray | None = None
 
 
 def smooth_observation(previous, current):
@@ -54,7 +55,12 @@ def blend_jog(point, manual_target, observation, elapsed, now):
         standoff = .015 if observation.label == BUTTON_LABEL else TAG_STANDOFF_M
         if distance <= standoff:
             return manual_target
-        error *= 1. - standoff / distance
+        if observation.normal is None:
+            error *= 1. - standoff / distance
+        else:
+            # Align within the target plane. The operator supplies approach and push.
+            normal = observation.normal
+            error -= normal * (error @ normal)
 
     distance = np.linalg.norm(error)
     if distance < .001 or manual @ error < -1e-12:

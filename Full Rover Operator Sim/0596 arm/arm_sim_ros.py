@@ -16,6 +16,7 @@ from std_srvs.srv import SetBool, Trigger
 from tf2_ros import TransformBroadcaster
 from visualization_msgs.msg import Marker, MarkerArray
 
+from arm_sim_jog_input import JogInput
 from arm_sim_model import JOG_AZIMUTH_SPEED, JOG_LINEAR_SPEED
 
 
@@ -26,8 +27,7 @@ class RosBridge(Node):
         self.focal = height / (2 * math.tan(math.radians(camera.fov) / 2))
         self.links = arm.links
         self.prefix = self.declare_parameter("frame_prefix", "arm0596_sim/").value
-        self.command = None
-        self.command_at = -float("inf")
+        self.jog_input = JogInput()
         self.upright = False
         self.clutch = None
         self.state = self.create_publisher(JointState, "joint_states", 5)
@@ -47,10 +47,7 @@ class RosBridge(Node):
                          linear.z / JOG_LINEAR_SPEED, angular.x / math.radians(70.)])
         age = self.get_clock().now().nanoseconds - (
             message.header.stamp.sec * 1_000_000_000 + message.header.stamp.nanosec)
-        recent = abs(age) <= 250_000_000
-        if np.isfinite(data).all() and recent:
-            self.command = np.clip(data, -1., 1.)
-            self.command_at = perf_counter()
+        self.jog_input.receive(data, age, perf_counter())
 
     def on_upright(self, request, response):
         if self.read() is not None:
@@ -67,9 +64,10 @@ class RosBridge(Node):
         return response
 
     def read(self):
-        if self.command is None or perf_counter() - self.command_at > .25 or not self.command.any():
+        command = self.jog_input.read(perf_counter())
+        if command is None:
             return None
-        return self.command[:3], self.command[3]
+        return np.asarray(command[:3]), command[3]
 
     def spin(self):
         rclpy.spin_once(self, timeout_sec=0.)

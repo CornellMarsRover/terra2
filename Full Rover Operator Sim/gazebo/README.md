@@ -38,6 +38,8 @@ bash "Full Rover Operator Sim/gazebo/run_controls.sh" --test
 The static test verifies the 22 visual meshes, 14 movable joints and the
 Gazebo clock. The second test drives forward and sideways, verifies measured
 arm FK and an IK nudge, and checks that driving stops after input times out.
+It also checks that all four wheels reverse without turning, and that opposing
+yaw commands produce opposing yaw rates in Gazebo odometry.
 Optionally set `TERRA_GZ_CAPTURE` to an empty writable output directory
 during the second test to save Terra-Gazebo.png from the Gazebo overview camera.
 

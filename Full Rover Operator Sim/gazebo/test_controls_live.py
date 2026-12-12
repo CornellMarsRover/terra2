@@ -2,7 +2,8 @@
 """Assert that local HTTP commands change measured Gazebo state."""
 import json
 import os
-from math import hypot
+from math import cos, degrees, hypot, remainder, sin, tau
+from statistics import median
 from time import monotonic, sleep
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -40,13 +41,64 @@ def until(check, timeout=15):
     raise RuntimeError("No verified feedback before timeout")
 
 
-def hold(mode, motion, secs, events=None):
+def hold(mode, motion, secs, events=None, samples=None):
     deadline = monotonic() + secs
     while monotonic() < deadline:
         send(mode, motion, events)
         events = None
         sleep(.065)
+        if samples is not None:
+            samples.append(state())
     return state()
+
+
+def drive_direction_checks():
+    start = hold("stop", {}, 1.)
+    forward = hold("drive", {"x": .35}, 2.)
+    reverse_samples = []
+    reverse = hold("drive", {"x": -.35}, 2.1, samples=reverse_samples)
+
+    def along_initial_heading(a, b):
+        yaw = start["heading"]
+        return (b["x"] - a["x"]) * cos(yaw) + (b["y"] - a["y"]) * sin(yaw)
+
+    assert along_initial_heading(start, forward) > .15, (start, forward)
+    backing = along_initial_heading(forward, reverse)
+    assert backing < -.15, (forward, reverse)
+
+    original = [wheel["angle"] for wheel in forward["wheels"]]
+    assert len(original) == 4, original
+    assert len(reverse_samples) >= 10, len(reverse_samples)
+    for measured in [*reverse_samples, reverse]:
+        assert len(measured["wheels"]) == 4, measured["wheels"]
+    peaks = [max(degrees(abs(remainder(s["wheels"][i]["angle"] - angle, tau)))
+                 for s in [*reverse_samples, reverse])
+             for i, angle in enumerate(original)]
+    assert max(peaks) < 4., peaks
+    # A module already facing 180 degrees rolls backward for a forward
+    # command. Check actual motion along the chassis axis, not raw signs.
+    def wheel_forward_speed(wheel):
+        return wheel["speed"] * cos(wheel["angle"])
+
+    fwd_speeds = [wheel_forward_speed(w) for w in forward["wheels"]]
+    rev_speeds = [wheel_forward_speed(w) for w in reverse["wheels"]]
+    assert all(v > .10 for v in fwd_speeds), fwd_speeds
+    assert all(v < -.10 for v in rev_speeds), rev_speeds
+
+    hold("stop", {}, .75)
+    signed_yaw = []
+    for direction in (1, -1):
+        samples = []
+        hold("drive", {"w": direction * .70}, 2.3, samples=samples)
+        assert len(samples) >= 10, len(samples)
+        yaw = median(s["twist"][2] for s in samples[len(samples)//2:])
+        assert direction * yaw > .20, (direction, yaw)
+        signed_yaw.append(yaw)
+    stopped = hold("stop", {}, .75)
+    assert max(map(abs, stopped["twist"])) < .10, stopped["twist"]
+    print(f"PASS: Gazebo reversed {-backing:.2f} m; max steering change "
+          f"{max(peaks):.1f} deg; signed yaw {signed_yaw[0]:+.2f}/"
+          f"{signed_yaw[1]:+.2f} rad/s.")
 
 
 def test():
@@ -75,3 +127,4 @@ def test():
 
 if __name__ == "__main__":
     test()
+    drive_direction_checks()

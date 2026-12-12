@@ -19,3 +19,6 @@ python3 -m pytest -q src/cmr_servo_control/test/test_ee_control_packet.py \
 arm_sim="Full Rover Operator Sim/0596 arm"
 python3 -m unittest discover -s "$arm_sim"
 python3 "$arm_sim/arm_sim_ros_smoke.py"
+
+# Check the CAD-based swerve vectors and operator gateway without Gazebo.
+python3 -m unittest discover -s "Full Rover Operator Sim/operator-station/ros_sim"

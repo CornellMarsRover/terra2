@@ -2,6 +2,7 @@ import http.client
 import json
 import math
 from pathlib import Path
+import random
 import tempfile
 from threading import Thread
 import unittest
@@ -9,7 +10,7 @@ import unittest
 import numpy as np
 
 from gateway import CAMERAS, Gateway, make_server
-from model import Sim, EMPTY, MODULES, RADII, steer
+from model import Sim, EMPTY, GEOMETRY, MODULE_NAMES, RADII, steer
 
 OWNER = "test-operator-01"
 
@@ -21,12 +22,45 @@ class ModelTests(unittest.TestCase):
     def setUp(self):
         self.sim = Sim()
 
-    def test_mixed_swerve_vectors(self):
-        x, y, w = .8, .4, 1.2
-        output, scale = steer({"x": x, "y": y, "w": w}, self.sim.modules)
-        for (px, py), module in zip(MODULES, output, strict=True):
-            self.assertAlmostEqual(math.cos(module["angle"]) * module["speed"], scale * (x - w * py))
-            self.assertAlmostEqual(math.sin(module["angle"]) * module["speed"], scale * (y + w * px))
+    def test_swerve_preserves_cad_vectors_and_uses_shortest_swing(self):
+        # Use the named CAD positions, not the controller's derived MODULES.
+        pivots = np.array([GEOMETRY["corners"][name]["steer_xyz"][:2] for name in MODULE_NAMES])
+        cases = [
+            ("forward", (1., 0., 0.)),
+            ("reverse", (-1., 0., 0.)),
+            ("strafe-left", (0., 1., 0.)),
+            ("strafe-right", (0., -1., 0.)),
+            ("yaw-left", (0., 0., 1.)),
+            ("yaw-right", (0., 0., -1.)),
+            ("saturated", (1.25, 1.25, 1.4)),
+            ("zero", (-0., 0., -0.)),
+        ]
+        rng = random.Random(596)
+        for index in range(48):
+            motion = tuple(rng.uniform(-cap, cap) for cap in (1.25, 1.25, 1.4))
+            cases.append((f"seed-596-{index}", motion))
+        for label, (x, y, w) in cases:
+            measured = ([0.] * 4 if label in ("forward", "reverse", "strafe-left", "strafe-right")
+                        else [rng.uniform(-2 * math.pi, 2 * math.pi) for _ in pivots])
+            old = [{"angle": angle, "speed": .25} for angle in measured]
+            output, scale = steer({"x": x, "y": y, "w": w}, old)
+            velocity = np.array([x, y]) + w * pivots[:, [1, 0]] * [-1., 1.]
+            expected_scale = 1.25 / max(1.25, *np.linalg.norm(velocity, axis=1))
+            with self.subTest(case=label):
+                self.assertAlmostEqual(scale, expected_scale)
+                self.assertEqual(len(output), len(MODULE_NAMES))
+                for name, module, angle, vector in zip(MODULE_NAMES, output, measured, velocity, strict=True):
+                    with self.subTest(wheel=name):
+                        turn = math.remainder(module["angle"] - angle, math.tau)
+                        self.assertLessEqual(abs(turn), math.pi / 2 + 1e-12)
+                        heading = np.array([math.cos(module["angle"]), math.sin(module["angle"])])
+                        np.testing.assert_allclose(module["speed"] * heading, expected_scale * vector, atol=1e-12)
+                        if not np.any(vector):
+                            self.assertEqual(module["angle"], angle)
+                            self.assertEqual(module["speed"], 0.)
+                        if label == "reverse":
+                            self.assertAlmostEqual(turn, 0.)
+                            self.assertLess(module["speed"], 0.)
 
     def test_only_active_subsystem_moves(self):
         q = self.sim.q.copy()

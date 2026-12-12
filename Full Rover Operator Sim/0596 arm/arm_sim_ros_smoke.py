@@ -9,6 +9,7 @@ from time import perf_counter
 
 import numpy as np
 import rclpy
+from diagnostic_msgs.msg import DiagnosticArray
 from geometry_msgs.msg import TwistStamped
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
@@ -20,6 +21,7 @@ from tf2_ros import Buffer, TransformListener
 from visualization_msgs.msg import MarkerArray
 
 from arm_sim_backlash import ShoulderBacklash
+from arm_sim_current import CurrentModel
 from arm_sim_camera import ArmCamera, BOARD_Y, BUTTON_START, BUTTON_Z, DEFAULT_CAMERA_LINK
 from arm_sim_ma600 import MA600Channel, MA600Feedback
 from arm_sim_model import Arm0596, JOG_AZIMUTH_SPEED, JOG_LINEAR_SPEED, cylindrical_jog
@@ -50,6 +52,7 @@ def main():
         return lambda msg: messages.__setitem__(key, msg)
 
     observer.create_subscription(JointState, topics + "joint_states", save("state"), 5)
+    observer.create_subscription(DiagnosticArray, topics + "motor_currents", save("current"), qos_profile_sensor_data)
     observer.create_subscription(Image, topics + "camera/image_raw", save("image"), qos_profile_sensor_data)
     observer.create_subscription(CameraInfo, topics + "camera/camera_info", save("info"), qos_profile_sensor_data)
     publisher = observer.create_publisher(TwistStamped, topics + "jog", 5)
@@ -58,7 +61,8 @@ def main():
     try:
         until(executor, lambda: publisher.get_subscription_count()
               and bridge.state.get_subscription_count() and bridge.image.get_subscription_count()
-              and bridge.info.get_subscription_count() and bridge.count_subscribers("/tf"),
+              and bridge.info.get_subscription_count() and bridge.currents.get_subscription_count()
+              and bridge.count_subscribers("/tf"),
               "ROS discovery did not finish")
         message = TwistStamped()
         message.twist.linear.x = .025
@@ -83,7 +87,13 @@ def main():
         width, height = 320, 240
         bridge.send_state(measured, links, 0, sample_at=revision)
         bridge.send_image((revision, bytes(width * height * 3), lens, frame))
-        until(executor, lambda: len(messages) == 3, "Measured state, RGB and CameraInfo did not arrive")
+        current = CurrentModel(arm).sample(revision, measured)
+        bridge.send_currents(current)
+        until(executor, lambda: len(messages) == 4, "Measured state, RGB, current and CameraInfo did not arrive")
+        statuses = messages["current"].status
+        assert len(statuses) == 6
+        assert messages["current"].header.stamp == messages["state"].header.stamp
+        np.testing.assert_allclose([float(entry.values[0].value) for entry in statuses], current.iq)
         image_stamp = Time.from_msg(messages["image"].header.stamp)
         assert messages["image"].header == messages["info"].header
         assert messages["state"].header.stamp == messages["image"].header.stamp

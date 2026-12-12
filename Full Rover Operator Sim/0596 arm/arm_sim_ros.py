@@ -7,6 +7,7 @@ from time import perf_counter
 import numpy as np
 import rclpy
 from builtin_interfaces.msg import Duration, Time
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import TransformStamped, TwistStamped
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
@@ -17,6 +18,7 @@ from std_srvs.srv import SetBool, Trigger
 from tf2_ros import TransformBroadcaster
 from visualization_msgs.msg import Marker, MarkerArray
 
+from arm_sim_current import JOINTS, MOTORS
 from arm_sim_jog_input import JogInput
 from arm_sim_model import JOG_AZIMUTH_SPEED, JOG_LINEAR_SPEED
 
@@ -34,6 +36,7 @@ class RosBridge(Node):
         self.upright = False
         self.clutch = None
         self.state = self.create_publisher(JointState, "joint_states", 5)
+        self.currents = self.create_publisher(DiagnosticArray, "motor_currents", qos_profile_sensor_data)
         self.presses = self.create_publisher(UInt32, "practice_button/press_count", 5)
         self.image = self.create_publisher(Image, "camera/image_raw", qos_profile_sensor_data)
         self.info = self.create_publisher(CameraInfo, "camera/camera_info", qos_profile_sensor_data)
@@ -116,6 +119,22 @@ class RosBridge(Node):
                               inverse @ (child[:3, 3] - parent[:3, 3]),
                               inverse @ child[:3, :3], stamp))
         self.tf.sendTransform(transforms)
+
+    def send_currents(self, sample):
+        message = DiagnosticArray()
+        message.header.stamp = self.stamp(sample.stamp)
+        message.header.frame_id = self.prefix + self.links[0]
+        for i, (joint, motor) in enumerate(zip(JOINTS, MOTORS)):
+            status = DiagnosticStatus()
+            status.name = f"joint_{i + 1}/{joint}"
+            status.hardware_id = motor
+            status.level = DiagnosticStatus.OK
+            status.message = "Simulated current"
+            status.values = [KeyValue(key=key, value=str(float(value))) for key, value in
+                             (("iq_a", sample.iq[i]), ("id_a", sample.id[i]),
+                              ("expected_iq_a", sample.expected_iq[i]), ("residual_iq_a", sample.residual[i]))]
+            message.status.append(status)
+        self.currents.publish(message)
 
     def send_image(self, packet, publish_transform=True):
         captured, pixels, lens, camera = packet

@@ -15,19 +15,48 @@ class Gamepad:
         self.grip_button = True
         self.key_previous = (True, True, True)
         self.key_armed = False
+        self.rumble_active = False
+        self.rumble_supported = None
         self.find()
 
     def find(self):
         if self.device is not None and self.device.attached():
             return
         if self.device is not None:
+            self.stop_rumble()
             self.device.quit()
         self.device = None
         self.armed = False
+        self.rumble_supported = None
         for index in range(controller.get_count()):
             if controller.is_controller(index):
                 self.device = controller.Controller(index)
                 break
+
+    def stop_rumble(self):
+        if self.rumble_active and self.device is not None:
+            try:
+                self.device.stop_rumble()
+            except (pg.error, OSError):
+                pass
+        self.rumble_active = False
+
+    def rumble(self, low, high, focused=True):
+        if not focused or not self.armed or self.device is None or not self.device.attached():
+            self.stop_rumble()
+            return
+        if max(low, high) <= 0.:
+            self.stop_rumble()
+            return
+        if self.rumble_supported is False:
+            return
+        try:
+            # A short command expires by itself if the app stalls or exits.
+            self.rumble_supported = self.device.rumble(low, high, 100)
+            self.rumble_active = bool(self.rumble_supported)
+        except (pg.error, OSError):
+            self.rumble_supported = False
+            self.stop_rumble()
 
     def grip_pressed(self, focused):
         if not focused or not self.armed or self.device is None or not self.device.attached():
@@ -66,6 +95,7 @@ class Gamepad:
         if self.device is None:
             return "Connect a PS4 controller", None, False
         if not focused:
+            self.stop_rumble()
             self.armed = False
             return "Controller paused · focus the window", None, False
         axis = self.device.get_axis

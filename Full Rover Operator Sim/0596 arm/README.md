@@ -125,6 +125,62 @@ saves lock-relative moves and jaw actions for repeatable replay with default
 motor feedback. The fixture uses a kinematic grasp and contact envelope.
 Extraction and turn success in the scene are simulation results.
 
+## Current sensing and controller vibration
+
+```sh
+python arm_sim.py --ps4
+python arm_sim.py --ps4 --key-task --haptic-gain 1.5
+```
+
+The joint panel shows signed q-axis current (Iq, in amperes) and the residual
+after subtracting expected free-motion current. J1* has an unconfirmed actuator.
+Press H to enable or disable haptics. `--no-haptics` starts with vibration off.
+The large rumble motor responds to the strongest residual among J1-J3.
+The small rumble motor responds to J4-J6. Holding against the panel or a
+blocked key increases the vibration. Normal gravity load and free motion do
+not trigger it in this model. A short SDL rumble command expires if input
+stops. Focus loss, stale feedback and application exit stop vibration.
+
+| Joint | Actuator | Nominal output Nm/A used |
+| --- | --- | ---: |
+| J1 Base | Not specified | 5.0 (placeholder) |
+| J2 Shoulder | AKH70-48 | 8.8123 |
+| J3 Elbow | AK80-64 | 48 / 7 |
+| J4 First rotate | AK60-39 V3 | 3.4616 |
+| J5 Wrist | AK60-39 V3 | 3.4616 |
+| J6 Second rotate | AK45-36 | 3.9790 |
+
+The values are provisional (the elbow uses the rated torque/current ratio).
+The original actuator electronics and moteus may use different current
+conventions. The URDF has visual geometry only, so link mass, center of mass,
+inertia, drag, motor sign and contact stiffness are estimates. Use
+`--current-config parameters.json` to override the model. The JSON supports
+six-element arrays in J1-J6 order for `kt`, `masses`, `com_fraction`,
+`inertia`, `drag`, `sign`, `deadband_a` and `full_scale_a`. For example,
+
+```json
+{"deadband_a":[0.15,0.15,0.15,0.12,0.12,0.12],"full_scale_a":[1.6,1.6,1.6,1,1,1]}
+```
+
+With ROS 2, subscribe to the stamped DiagnosticArray at
+`/arm0596_sim/motor_currents` (30 Hz). Each joint reports `iq_a`, `id_a`,
+`expected_iq_a`, and `residual_iq_a`. D-axis current is zero in the model.
+These are FOC motor currents; battery current is a different quantity.
+
+`arm_sim_current.query_moteus_currents` is a read-only hardware adapter.
+Pass the six existing moteus controllers in joint order, their shared
+transport, and the moteus SDK. It batches queries for measured q/d current
+and faults. The adapter returns no sample on a missing, faulted or timed-out
+reply. Call it from the CAN owner's event loop. Actual hardware wiring into
+the control loop and calibration against MA600 angles remain hardware
+bring-up work. Use the measured current and a calibrated normal-current
+estimate with `CurrentHaptics` for the physical arm. No motor current or
+torque limits are set by this implementation.
+
+References: [moteus register reference](https://mjbots.github.io/moteus/protocol/registers/),
+[CubeMars AK manual](https://www.cubemars.com/data/cms/202610/ak-series-motor-module-v3-driver-software-user-manual-en.pdf),
+[AK80-64 specifications](https://www.cubemars.com/goods.php?id=1143).
+
 ## Test shoulder backlash
 
 Enable a 0.55° full gearbox gap and the loaded-flank and camera compensation:

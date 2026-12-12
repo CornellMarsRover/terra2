@@ -18,6 +18,7 @@ from arm_sim_control import JogRamp, solve_forearm_jog
 from arm_sim_contact import PracticeButton
 from arm_sim_backlash import ShoulderBacklash
 from arm_sim_capture import CapturePose
+from arm_sim_current import CurrentConfig, CurrentHaptics, CurrentModel
 from arm_sim_key import KeyFixture, KeyTask, lock_tag_cue
 from arm_sim_key_control import KeyApproach, guarded_key_goal, insertion_input
 from arm_sim_ma600 import DEFAULT_MA600_BITS, MA600Channel, MA600Feedback
@@ -73,7 +74,7 @@ def run(args):
     recording = [] if args.key_record else None
     view = View(arm, args.skeleton, camera=camera, camera_link=arm.links.index(args.camera_link),
                 show_camera=not args.no_wrist_camera, key_task=task, camera_size=camera_size)
-    stream = ros = None
+    stream = ros = gamepad = None
     stop_requested = False
     signal_handlers = {}
 
@@ -107,7 +108,6 @@ def run(args):
                 signal_handlers[signum] = signal.signal(signum, request_stop)
             rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)
             ros = RosBridge(*camera_size, camera, arm, tag_size=.01 if task else MARKER_SIZE)
-        gamepad = None
         if args.ps4:
             from arm_sim_gamepad import Gamepad
             gamepad = Gamepad()
@@ -132,6 +132,14 @@ def run(args):
         separate_output = bool(plant.half_gap or feedback)
         q = plant.estimate
         button = PracticeButton()
+        current_model = CurrentModel(arm, args.current_config)
+        haptics = CurrentHaptics(args.current_config, args.haptic_gain)
+        haptics_on = not args.no_haptics
+        current_sample = current_model.sample(perf_counter(), plant.actual)
+        haptic_level = (0., 0.)
+        next_current = 0.
+        previous_lock_angle = 0.
+        h_key_held = False
         upright = arm.upright_pose()
         upright_move = None
         mode = 0
@@ -158,12 +166,14 @@ def run(args):
             if recording is not None:
                 recording.append({"type": kind, "time_s": perf_counter() - started, **value})
 
-        def move(goal, jog_period=None, record_joint=True):
+        def move(goal, jog_period=None, record_joint=True, clipped=None):
             nonlocal q, observation_after, observation
             if recording is not None and record_joint:
                 record("joint", q=goal.tolist())
             previous_flank = plant.flank(q) if plant.half_gap else 0
             q, blocked = plant.move(goal, jog_period)
+            if plant.sensing:
+                current_model.reaction(plant.actual, goal, blocked, clipped, perf_counter())
             if task:
                 _, actual_point, actual_attitude, _ = arm.forward(plant.actual)
                 task.update(actual_point, actual_attitude)
@@ -270,7 +280,8 @@ def run(args):
             view.draw_panel(arm.display_angles(q), point, rpy, key_mode if task else MODES[mode],
                             step, status,
                             gamepad_status, clutch, assist, label, upright_move is not None,
-                            button.presses, shoulder_readout, cue)
+                            button.presses, shoulder_readout, cue, current_sample,
+                            haptics_on, haptic_level, gamepad.rumble_supported if gamepad else None)
             if packet is not None:
                 paired = capture_pose.ready(perf_counter(), camera_at, packet) if capture_pose else packet
                 if paired is not None:
@@ -309,7 +320,7 @@ def run(args):
         tick_period = 1. / 60
         while not stop_requested:
             changed = False
-            events = pg.event.get() if gamepad or stream or upright_move or key_motion or ros or channel else (pg.event.wait(), *pg.event.get())
+            events = pg.event.get()
             redraw = bool(events)
             sensor_now = perf_counter()
             if channel and sensor_now >= next_sensor:
@@ -365,10 +376,14 @@ def run(args):
                     return
                 if task and event.type == pg.KEYUP:
                     key_buttons.discard(event.key)
+                if event.type == pg.KEYUP and event.key == pg.K_h:
+                    h_key_held = False
                 if event.type == pg.KEYUP and event.key == pg.K_g:
                     grip_key_held = False
                 if event.type == pg.WINDOWFOCUSLOST:
-                    grip_key_held = pad_retract = False
+                    grip_key_held = pad_retract = h_key_held = False
+                    if gamepad:
+                        gamepad.stop_rumble()
                     key_buttons.clear()
                     if key_motion:
                         key_motion, status = None, "Key motion stopped"
@@ -427,7 +442,12 @@ def run(args):
                     blocked = slider(dragging, event.pos[0])
                     changed, target, status = True, None, "Contact limit" if blocked else "Joint control"
                 elif event.type == pg.KEYDOWN and pg.key.get_focused():
-                    if event.key == pg.K_HOME:
+                    if event.key == pg.K_h and not h_key_held:
+                        h_key_held = True
+                        haptics_on = not haptics_on
+                        if gamepad and not haptics_on:
+                            gamepad.stop_rumble()
+                    elif event.key == pg.K_HOME:
                         key_motion, insertion_mode = None, False
                         upright_move = None
                         blocked = move(np.zeros(6))
@@ -488,6 +508,7 @@ def run(args):
                             target += delta * (0.001 if fine else 0.005) * scale
                         guarded = stop_at_panel(point, target)
                         contact = guarded is not target
+                        clipped = target - guarded if contact else None
                         target = guarded
                         locked = (3, 5) if mode == 0 else ()
                         if assist and mode != 2:
@@ -506,12 +527,14 @@ def run(args):
                             if not solution.converged and nudged is not target:
                                 solution = arm.solve(target, q, desired, **settings)
                         if solution is not None and solution.converged:
-                            blocked = move(solution.q)
+                            blocked = move(solution.q, clipped=clipped)
                             changed = True
                             status = "Panel contact" if blocked or contact else ("Assisted jog" if assisted else
                                 "Reach or speed limit · reduced jog" if limited else
                                 "Assist armed · manual jog" if assist and mode != 2 else "Target reached")
                         else:
+                            if contact and plant.sensing:
+                                current_model.reaction(plant.actual, clipped=clipped, now=perf_counter())
                             status = "Target blocked"
             if changed:
                 links, point, attitude, _ = arm.forward(q)
@@ -575,11 +598,13 @@ def run(args):
                     solution, assisted, limited = solve_forearm_jog(
                         arm, start, point, target, nudged, dt)
                     if solution is not None:
-                        blocked = move(solution.q, dt)
+                        blocked = move(solution.q, dt, clipped=manual - target if contact else None)
                         status = "Panel contact" if blocked or contact else ("Assisted jog" if assisted else
                             "Reach or speed limit — reduced jog" if limited else
                             "Assist armed · manual jog" if assist else "Controller jog")
                     else:
+                        if contact and plant.sensing:
+                            current_model.reaction(plant.actual, clipped=manual - target, now=perf_counter())
                         status = "Target blocked"
                     links, point, attitude, _ = arm.forward(q)
                     redraw = True
@@ -616,6 +641,31 @@ def run(args):
             actual_links, actual_point = (arm.forward(plant.actual)[:2]
                                           if separate_output else (links, point))
             button.update(actual_point)
+            if now >= next_current:
+                sample_now = perf_counter()
+                next_current = sample_now + 1. / 30
+                old_sample, old_level = current_sample, haptic_level
+                old_supported = gamepad.rumble_supported if gamepad else None
+                turning = 0.
+                if task:
+                    change = task.lock_angle - previous_lock_angle
+                    turning = np.sign(change) if task.seated and abs(change) > 1e-5 else 0.
+                    previous_lock_angle = task.lock_angle
+                current_sample = (current_model.sample(sample_now, plant.actual, 0. if task else button.travel,
+                                                       key_turn=turning) if plant.sensing else None)
+                haptic_level = haptics.update(current_sample, sample_now, haptics_on and (not gamepad or pg.key.get_focused()))
+                if gamepad:
+                    gamepad.rumble(*haptic_level, focused=pg.key.get_focused())
+                if (old_sample is None) != (current_sample is None):
+                    redraw = True
+                elif current_sample is not None:
+                    redraw |= (not np.array_equal(old_sample.iq.round(1), current_sample.iq.round(1))
+                               or not np.array_equal(old_sample.residual.round(1), current_sample.residual.round(1)))
+                redraw |= tuple(np.round(old_level, 1)) != tuple(np.round(haptic_level, 1))
+                if gamepad:
+                    redraw |= old_supported != gamepad.rumble_supported
+                if ros and current_sample is not None:
+                    ros.send_currents(current_sample)
             if ros and now >= next_state:
                 if feedback:
                     if plant.sensing:
@@ -633,9 +683,11 @@ def run(args):
             if redraw or capture or view.pending_camera:
                 draw(bool(pg.key.get_mods() & pg.KMOD_SHIFT), capture)
                 view.present()
-            elif gamepad or stream or ros or channel or key_motion:
+            else:
                 view.clock.tick(60)
     finally:
+        if gamepad:
+            gamepad.stop_rumble()
         if stream:
             stream.close()
         if ros:
@@ -665,6 +717,9 @@ def main():
                         metavar=("ROLL", "PITCH", "YAW"), help="tool rotation relative to flange, degrees")
     parser.add_argument("--skeleton", action="store_true", help="display the joint chain without CAD")
     parser.add_argument("--ps4", action="store_true", help="enable DualShock gamepad controls")
+    parser.add_argument("--current-config", type=Path, help="JSON overrides for the six-joint current model")
+    parser.add_argument("--haptic-gain", type=float, default=1., help="current-feedback vibration gain")
+    parser.add_argument("--no-haptics", action="store_true", help="disable PS4 vibration")
     parser.add_argument("--ros", action="store_true", help="enable ROS 2 jog, camera, and joint state interfaces")
     parser.add_argument("--joint-feedback", choices=("motor", "ma600"), default="motor",
                         help="use the motor estimate or simulated MA600 output encoders for FK and IK")
@@ -729,6 +784,12 @@ def main():
     parser.add_argument("--render-benchmark", type=int, metavar="FRAMES")
     parser.add_argument("--screenshot", metavar="PNG")
     args = parser.parse_args()
+    try:
+        args.current_config = CurrentConfig.load(args.current_config)
+    except (OSError, ValueError, TypeError) as exc:
+        parser.error(f"invalid current config: {exc}")
+    if not np.isfinite(args.haptic_gain) or not 0. <= args.haptic_gain <= 3.:
+        parser.error("haptic gain must be between 0 and 3")
     if not np.isfinite((args.key_clock_deg, args.key_turn_deg, args.key_depth_mm,
                         args.key_clearance_mm, args.key_grasp_error_mm, args.key_panel_x_mm,
                         args.key_spacing_mm)).all():

@@ -22,7 +22,7 @@ MUTED = (76, 87, 88)
 TEAL = (11, 97, 89)
 AXES = ((0.92, 0.30, 0.20), (0.40, 0.78, 0.36), (0.29, 0.62, 0.97))
 SLIDER_Y = 235
-SLIDER_ROW = 38
+SLIDER_ROW = 35
 SLIDER_START, SLIDER_WIDTH = 53, 188
 FPS_CAP = 60
 CLUTCH_BUTTON = (24, 76, 130, 23)
@@ -42,6 +42,7 @@ class View:
         pg.display.set_caption("Terra | 0596 Arm")
         self.clock = pg.time.Clock()
         self.font = pg.font.SysFont("Segoe UI", 15)
+        self.small = pg.font.SysFont("Segoe UI", 13)
         self.heading = pg.font.SysFont("Segoe UI", 29, bold=True)
         self.mono = pg.font.SysFont("Consolas", 18)
         self.panel = pg.Surface((SIDEBAR, HEIGHT))
@@ -372,12 +373,15 @@ class View:
         gl.glLineWidth(1)
 
     def draw_panel(self, angles, point, rpy, mode, step, status, gamepad_status="",
-                   clutch=False, assist=False, target_label="", moving_upright=False, presses=0, shoulder_readout="", key_tag_cue=""):
+                   clutch=False, assist=False, target_label="", moving_upright=False, presses=0, shoulder_readout="", key_tag_cue="",
+                   current_sample=None, haptics_on=True, haptic_level=(0., 0.), rumble_supported=None):
         task = self.key_task
         score = () if task is None else (task.grasped, task.extracted, task.seated, task.turned,
                                           task.insertion_attempts, task.held)
+        current_values = () if current_sample is None else tuple(zip(current_sample.iq.round(1),
+                                                                         current_sample.residual.round(1)))
         key = (tuple(angles.round(1)), tuple(point.round(4)), tuple(rpy.round(1)), mode,
-               step, status, gamepad_status, clutch, assist, target_label, moving_upright, presses, shoulder_readout, score, key_tag_cue)
+               step, status, gamepad_status, clutch, assist, target_label, moving_upright, presses, shoulder_readout, score, key_tag_cue, current_values, haptics_on, tuple(np.round(haptic_level, 1)), rumble_supported)
         now = perf_counter()
         feedback_changed = self.panel_key is None or key[3:] != self.panel_key[3:]
         if feedback_changed or key != self.panel_key and now >= self.panel_next:
@@ -386,6 +390,8 @@ class View:
             self.panel.fill(PANEL)
             label = self.label
             label("CORNELL MARS ROVER", 24, 24, MUTED)
+            haptic_text = "Haptic unsupported" if rumble_supported is False else ("Haptic on [H]" if haptics_on else "Haptic off [H]")
+            label(haptic_text, 204, 24, TEAL if haptics_on else MUTED, self.small)
             label("Key Transfer" if task else "0596 Arm", 24, 42, INK, self.heading)
             for box, enabled, title in (
                 (CLUTCH_BUTTON, clutch, "Clutch 10× (R1)" if clutch else "Clutch off (R1)"),
@@ -408,15 +414,23 @@ class View:
                 pg.draw.line(self.panel, (180, 187, 180), (24, 213), (304, 213))
             elif not gamepad_status:
                 pg.draw.line(self.panel, (180, 187, 180), (24, 199), (304, 199))
-            label("Joint angles", 24, 218 if gamepad_status else 209, TEAL)
+            label("Joint angles  /  virtual motor current", 24, 218 if gamepad_status else 209, TEAL)
             for i, angle in enumerate(angles):
                 y = SLIDER_Y + SLIDER_ROW * i
                 limit = 90 if i == 1 else 180
                 knob = SLIDER_START + int((angle / limit + 1) * SLIDER_WIDTH / 2)
-                label(f"J{i+1}", 24, y + 2)
+                label(f"J{i+1}" + ("*" if i == 0 else ""), 24, y + 2)
                 pg.draw.line(self.panel, (161, 177, 170), (SLIDER_START, y + 12),
                              (SLIDER_START + SLIDER_WIDTH, y + 12), 2)
                 pg.draw.circle(self.panel, TEAL, (knob, y + 12), 5)
+                if current_values:
+                    measured, excess = current_values[i]
+                    color = (169, 88, 40) if abs(excess) >= .2 else MUTED
+                    label(f"Iq {measured:+.1f} A   residual {excess:+.1f} A", 53, y + 21, color, self.small)
+                    pg.draw.rect(self.panel, (213, 221, 214), (245, y + 26, 58, 5), border_radius=2)
+                    pg.draw.rect(self.panel, color, (245, y + 26, int(58 * min(1., abs(excess) / 1.6)), 5), border_radius=2)
+                else:
+                    label("Current unavailable", 53, y + 21, MUTED, self.small)
                 label(f"{angle:6.1f}°", 246, y + 1, INK, self.mono)
             pg.draw.rect(self.panel, TEAL if moving_upright else (213, 221, 214),
                          UPRIGHT_BUTTON, border_radius=4)

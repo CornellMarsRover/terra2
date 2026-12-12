@@ -54,16 +54,25 @@ class ActuatorConfig:
         return c
 
 
+def cross3(a, b):
+    """Cross product for two length-three vectors in the recursive hot path."""
+    return np.array([a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]])
+
+
+def mass_geometry(arm, q, com_fraction):
+    pivots, rotations, point, _, jacobian = arm.kinematics(q)
+    ends = np.vstack((pivots[1:], point + rotations[-1] @ np.array([.08, 0., 0.])))
+    return pivots, jacobian[3:].T, np.asarray(com_fraction)[:, None] * (ends - pivots)
+
+
 class RigidDynamics:
     def __init__(self, arm, current, actuator):
         self.arm, self.current, self.actuator = arm, current, actuator
 
     def matrices(self, q):
         c = self.current
-        pivots, rotations, point, _, jacobian = self.arm.kinematics(q)
-        axes = jacobian[3:].T
-        ends = np.vstack((pivots[1:], point + rotations[-1] @ np.array([.08, 0., 0.])))
-        centers = pivots + c.com_fraction[:, None] * (ends - pivots)
+        pivots, axes, offsets = mass_geometry(self.arm, q, c.com_fraction)
+        centers = pivots + offsets
         mass = np.diag(c.inertia.copy())
         gravity = np.zeros(6)
         for link in range(6):
@@ -76,19 +85,29 @@ class RigidDynamics:
         return mass, gravity
 
     def torque(self, q, velocity, acceleration):
-        mass, gravity = self.matrices(q)
-        # C(q,dq)dq = Mdot*dq - grad(0.5*dq.T*M*dq).
-        # Central differences only while moving appreciably.
-        coriolis = np.zeros(6)
-        if np.linalg.norm(velocity) > .02:
-            step = 1e-4
-            derivatives = np.empty((6, 6, 6))
-            for joint in range(6):
-                delta = np.eye(6)[joint] * step
-                derivatives[joint] = (self.matrices(q + delta)[0] - self.matrices(q - delta)[0]) / (2 * step)
-            coriolis = (np.einsum("i,ijk,k->j", velocity, derivatives, velocity)
-                        - .5 * np.einsum("j,ijk,k->i", velocity, derivatives, velocity))
-        return (mass @ acceleration + gravity + coriolis + self.current.drag * velocity
+        """Recursive Newton-Euler inverse dynamics for point masses and isotropic inertias."""
+        c = self.current
+        pivots, axes, offsets = mass_geometry(self.arm, q, c.com_fraction)
+        omega, alpha, pivot_acceleration = np.zeros(3), np.zeros(3), np.array([0., 0., 9.81])
+        forces, moments = np.empty((6, 3)), np.empty((6, 3))
+        for i, axis in enumerate(axes):
+            if i:
+                lever = pivots[i] - pivots[i - 1]
+                pivot_acceleration += cross3(alpha, lever) + cross3(omega, cross3(omega, lever))
+            joint_velocity = axis * velocity[i]
+            alpha += axis * acceleration[i] + cross3(omega, joint_velocity)
+            omega += joint_velocity
+            center = offsets[i]
+            linear_acc = pivot_acceleration + cross3(alpha, center) + cross3(omega, cross3(omega, center))
+            forces[i] = c.masses[i] * linear_acc
+            moments[i] = self.actuator.link_inertia[i] * alpha + cross3(center, forces[i])
+        torque = np.empty(6)
+        for i in range(5, -1, -1):
+            torque[i] = axes[i] @ moments[i]
+            if i:
+                moments[i - 1] += moments[i] + cross3(pivots[i] - pivots[i - 1], forces[i])
+                forces[i - 1] += forces[i]
+        return (torque + c.inertia * acceleration + c.drag * velocity
                 + self.actuator.coulomb * np.tanh(velocity / .025))
 
 

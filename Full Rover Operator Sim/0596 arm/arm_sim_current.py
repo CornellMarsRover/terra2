@@ -11,6 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from arm_sim_dynamics import mass_geometry
+
 
 JOINTS = ("Base", "Shoulder", "Elbow", "Rotate 1", "Wrist", "Rotate 2")
 MOTORS = ("EC-42 (100:1)", "AKH70-48", "AK80-64", "AK60-39 V3", "AK60-39 V3", "AK45-36")
@@ -94,10 +96,8 @@ class CurrentModel:
         c = self.config
         if self.dynamics is not None:
             return self.dynamics.torque(q, velocity, acceleration)
-        pivots, rotations, point, _, jacobian = self.arm.kinematics(q)
-        ends = np.vstack((pivots[1:], point + rotations[-1] @ np.array([.08, 0., 0.])))
-        centers = pivots + np.asarray(c.com_fraction)[:, None] * (ends - pivots)
-        axes = jacobian[3:].T
+        pivots, axes, offsets = mass_geometry(self.arm, q, c.com_fraction)
+        centers = pivots + offsets
         gravity = np.zeros(6)
         for joint in range(6):
             lever = centers[joint:] - pivots[joint]

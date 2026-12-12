@@ -186,6 +186,31 @@ References: [moteus register reference](https://mjbots.github.io/moteus/protocol
 [CubeMars AK manual](https://www.cubemars.com/data/cms/202610/ak-series-motor-module-v3-driver-software-user-manual-en.pdf),
 [AK80-64 specifications](https://www.cubemars.com/goods.php?id=1143).
 
+## Experimental state estimation and controller tuning
+
+```bash
+python arm_sim.py --advanced --ekf --vision --ma600-delay-ms 60
+python arm_sim.py --tune-controllers tuning-report.json --key-seed 596 --tuning-trials 1024
+python arm_sim.py --advanced --ekf --tuning-config config/pressure_tuning.json
+```
+
+The optional filter estimates joint position, velocity and transmission deflection
+from simulated motor and MA600 encoders. It replays delayed output measurements
+and can fuse visible ArUco landmarks with known positions. Establish camera and
+landmark calibration before interpreting the pose estimate. The current observer
+learns an offset only while the sim indicates the tool is unloaded. Confidence
+and filtered residuals are available in ROS 2 motor-current diagnostics.
+
+The tuning command uses a simplified pressure-approach model. The report keeps
+candidate selection separate from holdout scoring and includes force overshoot,
+not just tracking error and success rate. Loading the checked-in profile is
+optional; it is not a measured or safe-to-deploy hardware profile.
+
+For the live ROS 2 checks with delayed encoder feedback, add `--ekf` to the
+`arm_sim_ros_smoke.py --rendered` command. That mode checks estimates and current
+diagnostics alongside camera, jog and timeout behavior. Run the stock
+`--rendered` mode for the separate virtual-button test.
+
 ## Advanced control and actuator simulation
 
 ```sh

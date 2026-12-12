@@ -32,11 +32,17 @@ function makeBase(rover) {
   });
 
   const loader = new OBJLoader();
+  const loaded = new Map();
+  const materials = new Map();
   const ready = Promise.all(Object.entries(roverGeometry.meshes).flatMap(([link, entries]) =>
     entries.map(async ({file, rgba, xyz = [0,0,0], rpy = [0,0,0]}) => {
-      const group = await loader.loadAsync(meshFiles['../drives/rover_base_description/' + file]);
-      const rgb = rgba.split(/\s+/).slice(0, 3).map(Number);
-      const material = new T.MeshStandardMaterial({color: new T.Color(...rgb), roughness: 0.78});
+      if (!loaded.has(file)) loaded.set(file, loader.loadAsync(meshFiles['../drives/rover_base_description/' + file]));
+      const group = (await loaded.get(file)).clone(true);
+      if (!materials.has(rgba)) {
+        const rgb = rgba.split(/\s+/).slice(0, 3).map(Number);
+        materials.set(rgba, new T.MeshStandardMaterial({color: new T.Color(...rgb), roughness: 0.78}));
+      }
+      const material = materials.get(rgba);
       group.traverse(child => { if (child.isMesh) child.material = material; });
       group.position.set(...xyz);
       group.rotation.set(...rpy, 'ZYX');
@@ -48,6 +54,9 @@ function makeBase(rover) {
 
 
 const files=import.meta.glob('../0596 arm/arm_0596_description/meshes/*.stl',{eager:true,query:'?url',import:'default'});
+const previews=import.meta.glob('./meshes-preview/*.stl',{eager:true,query:'?url',import:'default'});
+const meshUrls=entries=>new Map(Object.entries(entries).map(([path,url])=>[path.split('/').pop(),url]));
+const fullArmUrls=meshUrls(files), previewArmUrls=meshUrls(previews);
 const V=(x,y,z)=>new T.Vector3(x,y,z);
 const xyz=(node,attr,defaultValue='0 0 0')=>(node?.getAttribute(attr)??defaultValue).trim().split(/\s+/).map(Number);
 const rot=(angles)=>new T.Quaternion().setFromEuler(new T.Euler(...angles,'ZYX'));
@@ -55,7 +64,7 @@ const core=new T.MeshStandardMaterial({color:0xb4bbc1,metalness:.18,roughness:.6
 const brass=new T.MeshStandardMaterial({color:0xf0ad61,metalness:.25,roughness:.54});
 function mesh(geometry,color){return new T.Mesh(geometry,new T.MeshStandardMaterial({color,roughness:.76}));}
 
-function makeArm(root){
+function makeArm(root,lite){
   const xml=new DOMParser().parseFromString(urdf,'text/xml');
   const chain=[],pivots=[],links=new Map([['base_link',root]]);
   let parent='base_link';
@@ -70,16 +79,17 @@ function makeArm(root){
     parent=joint.querySelector('child').getAttribute('link');links.set(parent,pivot);
     chain.push({offset,frame,axis,name:joint.getAttribute('name')});
   }
-  const pending=[],loader=new STLLoader();
+  const pending=[],loader=new STLLoader(),loaded=new Map();
   for(const link of xml.querySelectorAll('link')){
     const group=links.get(link.getAttribute('name'));
     if(!group)continue;
     for(const visual of link.querySelectorAll('visual')){
       const model=visual.querySelector('mesh'); if(!model)continue;
       const name=model.getAttribute('filename').split('/').pop();
-      const file=Object.entries(files).find(([key])=>key.endsWith('/'+name))?.[1];
+      const file=(lite?previewArmUrls:fullArmUrls).get(name)??fullArmUrls.get(name);
       if(!file){pending.push(Promise.reject(Error('Missing STL '+name)));continue;}
-      pending.push(loader.loadAsync(file).then(g=>{
+      if(!loaded.has(file))loaded.set(file,loader.loadAsync(file));
+      pending.push(loaded.get(file).then(g=>{
         const m=new T.Mesh(g,link.getAttribute('name')==='wrist_flange'?brass:core);
         const o=visual.querySelector('origin');
         m.position.set(...xyz(o,'xyz')); m.quaternion.copy(rot(xyz(o,'rpy')));
@@ -109,7 +119,7 @@ export function buildScene({lite=false}={}){
   armRoot.position.set(...roverGeometry.arm_mount);
   armRoot.rotation.z = roverGeometry.arm_mount_yaw;
   rover.add(armRoot);
-  const arm=makeArm(armRoot);
+  const arm=makeArm(armRoot,lite);
   const fingers=[-1,1].map(i=>{
     const m=mesh(new T.BoxGeometry(.085,.014,.022),0xd8a978);arm.tip.add(m);return [i,m];
   });
@@ -127,6 +137,8 @@ export function buildScene({lite=false}={}){
   ]);
   const chase=new T.PerspectiveCamera(42,1,.045,75);chase.up.set(0,0,1);
   let viewAngle=-2.0,viewTilt=.38,viewDistance=3.25;
+  const contexts=new WeakMap();
+  const feedCameras=[...feeds.values()];
   function renderCanvas(canvas,camera,size){
     const cap=lite?(camera===chase?[960,540]:[320,240]):[1400,850];
     const cw=canvas.clientWidth,ch=canvas.clientHeight;
@@ -135,15 +147,16 @@ export function buildScene({lite=false}={}){
     const height=size?.[1]??Math.max(1,Math.round(ch*scale));
     if(width<5||height<5)return;
     if(renderer.domElement.width!==width||renderer.domElement.height!==height) renderer.setSize(width,height,false);
-    camera.aspect=width/height; camera.updateProjectionMatrix();
+    if(camera.aspect!==width/height){camera.aspect=width/height;camera.updateProjectionMatrix();}
     renderer.render(scene,camera);
     if(canvas.width!==width)canvas.width=width;
     if(canvas.height!==height)canvas.height=height;
-    canvas.getContext('2d',{alpha:false}).drawImage(renderer.domElement,0,0);
+    if(!contexts.has(canvas))contexts.set(canvas,canvas.getContext('2d',{alpha:false}));
+    contexts.get(canvas).drawImage(renderer.domElement,0,0);
   }
   return {
     chain:arm.chain,ready:Promise.all([base.ready,arm.ready]),feeds,
-    capture(canvas,index){renderCanvas(canvas,[...feeds.values()][index],[640,480]);},
+    capture(canvas,index){renderCanvas(canvas,feedCameras[index],[640,480]);},
     orbit(dx,dy){viewAngle-=dx*.008;viewTilt=T.MathUtils.clamp(viewTilt+dy*.006,0,Math.PI/2-.0001);},
     zoom(delta){viewDistance=T.MathUtils.clamp(viewDistance*Math.exp(delta*.001),1.1,8);},
     draw(state,twin,cams){

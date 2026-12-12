@@ -130,7 +130,7 @@ def main():
         executor.shutdown()
 
 
-def rendered():
+def rendered(ekf=False):
     """Run the stock render loop and verify it with a separate DDS node."""
     if not sys.platform.startswith("linux"):
         raise SystemExit("--rendered requires Linux (or WSL) with a display.")
@@ -168,6 +168,17 @@ def rendered():
     observer.create_subscription(UInt32, topics + "practice_button/press_count",
                                  lambda msg: messages.__setitem__("button", msg), 5)
     observer.create_subscription(MarkerArray, topics + "camera/tags", tag, 5)
+    if ekf:
+        def diagnostics(msg):
+            keys = {"estimated_deflection_rad", "position_sigma_rad", "observer_bias_a", "filtered_residual_a"}
+            fields = [{pair.key: float(pair.value) for pair in row.values if pair.key in keys}
+                      for row in msg.status]
+            if len(fields) == 6 and all(field.keys() == keys and np.isfinite(list(field.values())).all()
+                                        and field["position_sigma_rad"] > 0. for field in fields):
+                messages["ekf"] = msg
+
+        observer.create_subscription(DiagnosticArray, topics + "motor_currents", diagnostics,
+                                     qos_profile_sensor_data)
     pub = observer.create_publisher(TwistStamped, topics + "jog", 5)
     buffer = Buffer()
     listener = TransformListener(buffer, observer)
@@ -234,11 +245,17 @@ def rendered():
         if pub.get_subscription_count() or observer.count_publishers(topics + "joint_states"):
             raise AssertionError("The test domain already has an arm simulator.")
         sim = Path(__file__).with_name("arm_sim.py")
-        process = subprocess.Popen([sys.executable, str(sim), "--ros", "--vision",
-                                    "--joint-feedback", "ma600", "--skeleton"])
-        until(executor, lambda: len(messages) == 2 and images and pub.get_subscription_count(),
+        command = [sys.executable, str(sim), "--ros", "--vision", "--joint-feedback", "ma600", "--skeleton"]
+        if ekf:
+            command.extend(["--ekf", "--ma600-delay-ms", "60",
+                            "--tuning-config", str(sim.with_name("config") / "pressure_tuning.json")])
+        process = subprocess.Popen(command)
+        until(executor, lambda: {"state", "button"} <= messages.keys() and images and pub.get_subscription_count(),
               "The desktop did not deliver rendered RGB, joints and button count.", timeout=12.)
         assert len(messages["state"].position) == 6 and messages["button"].data == 0
+        if ekf:
+            until(executor, lambda: "ekf" in messages and len(messages["state"].velocity) == 6,
+                  "Estimator and observer diagnostics or joint velocities did not arrive.")
         base = messages["state"].header.frame_id
 
         def synchronized_camera():
@@ -260,10 +277,12 @@ def rendered():
         np.testing.assert_allclose(messages["state"].position, settled, atol=.0015, rtol=0.)
         assert len(pixels) > 1, "Rendered camera did not change during the jog."
         assert {12, 27, 42} <= tags, f"Practice tags missing from rendered pixels: {sorted(tags)}."
-        check_button()
+        if not ekf:
+            check_button()
         process.terminate()
         assert process.wait(timeout=5.) == 0, "The desktop did not shut down cleanly."
-        print("0596 rendered ROS 2 smoke passed: RGB/TF, ArUco, joints, timeout, button and clean shutdown.")
+        detail = "estimator/observer diagnostics" if ekf else "virtual button"
+        print(f"0596 rendered ROS 2 smoke passed: RGB/TF, ArUco, joints, timeout, {detail}, and clean shutdown.")
     finally:
         if process is not None and process.poll() is None:
             process.kill()
@@ -278,5 +297,8 @@ def rendered():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rendered", action="store_true", help="Linux: launch and exercise the real desktop renderer")
+    parser.add_argument("--ekf", action="store_true", help="exercise state fusion with delayed MA600 feedback")
     args = parser.parse_args()
-    (rendered if args.rendered else main)()
+    if args.ekf and not args.rendered:
+        parser.error("--ekf requires --rendered")
+    rendered(args.ekf) if args.rendered else main()

@@ -104,13 +104,15 @@ class RosBridge(Node):
             float, Rotation.from_matrix(rotation).as_quat())
         return message
 
-    def send_state(self, q, links, presses, sample_at=None):
+    def send_state(self, q, links, presses, sample_at=None, velocity=None):
         stamp = self.stamp(sample_at)
         state = JointState()
         state.header.stamp = stamp
         state.header.frame_id = self.prefix + self.links[0]
         state.name = [f"joint_{i}" for i in range(1, 7)]
         state.position = q.tolist()
+        if velocity is not None:
+            state.velocity = velocity.tolist()
         self.state.publish(state)
         self.presses.publish(UInt32(data=presses))
         transforms = []
@@ -121,10 +123,14 @@ class RosBridge(Node):
                               inverse @ child[:3, :3], stamp))
         self.tf.sendTransform(transforms)
 
-    def send_currents(self, sample, electrical=None, feedforward=None, force=None):
+    def send_currents(self, sample, electrical=None, feedforward=None, force=None, observer_sample=None, estimator=None):
         message = DiagnosticArray()
         message.header.stamp = self.stamp(sample.stamp)
         message.header.frame_id = self.prefix + self.links[0]
+        deflection = estimator.deflection if estimator else None
+        sigma = estimator.sigma if estimator else None
+        observer_bias = observer_sample.expected_iq - sample.expected_iq if observer_sample is not None else None
+        filtered = observer_sample.residual if observer_sample is not None else None
         for i, (joint, motor) in enumerate(zip(JOINTS, MOTORS)):
             status = DiagnosticStatus()
             status.name = f"joint_{i + 1}/{joint}"
@@ -141,6 +147,12 @@ class RosBridge(Node):
                 status.values.extend(KeyValue(key=key, value=str(float(value))) for key, value in values)
             if force is not None:
                 status.values.append(KeyValue(key="wrench_confidence", value=str(force.confidence)))
+            if deflection is not None:
+                status.values.extend([KeyValue(key="estimated_deflection_rad", value=str(float(deflection[i]))),
+                                      KeyValue(key="position_sigma_rad", value=str(float(sigma[i])))])
+            if observer_bias is not None:
+                status.values.extend([KeyValue(key="observer_bias_a", value=str(float(observer_bias[i]))),
+                                      KeyValue(key="filtered_residual_a", value=str(float(filtered[i])))])
             message.status.append(status)
         self.currents.publish(message)
         if force is not None:

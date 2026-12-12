@@ -35,7 +35,10 @@ def panel_overlap(start, end):
 
 
 def clearances(arm, q, fixture=None):
-    links, point, attitude, _ = arm.forward(q)
+    return clearances_at(*arm.forward(q)[:3], fixture)
+
+
+def clearances_at(links, point, attitude, fixture=None):
     # Envelope radii for the moving centerlines, pending collision CAD.
     centers = links[2:, :3, 3]
     floor = centers[:, 2] - [.05, .045, .04, .035, .02]

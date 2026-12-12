@@ -20,13 +20,15 @@ from arm_sim_backlash import ShoulderBacklash
 from arm_sim_capture import CapturePose
 from arm_sim_current import CurrentConfig, CurrentHaptics, CurrentModel
 from arm_sim_dynamics import ActuatorConfig, Transmission
+from arm_sim_estimator import JointEKF, landmark_observation
+from arm_sim_observer import ControlTuning, DisturbanceObserver
 from arm_sim_advanced_control import ForceHistory, JerkRamp, JogTransport, assist_delta, estimate_force, predictive_goal
-from arm_sim_key import KeyFixture, KeyTask, lock_tag_cue
+from arm_sim_key import KeyFixture, KeyTask, lock_tag_cue, lock_markers
 from arm_sim_key_control import KeyApproach, guarded_key_goal, insertion_input, seated_roll_input
 from arm_sim_ma600 import DEFAULT_MA600_BITS, MA600Channel, MA600Feedback
 from arm_sim_camera import (
     DEFAULT_CAMERA_FOV, DEFAULT_CAMERA_LINK, DEFAULT_CAMERA_RPY, DEFAULT_CAMERA_XYZ, MARKER_SIZE, ArmCamera,
-    BOARD_X, BOARD_Y, BOARD_Z, stop_at_panel,
+    BOARD_X, BOARD_Y, BOARD_Z, MARKERS, stop_at_panel,
 )
 
 
@@ -34,6 +36,11 @@ MODES = ("Forearm-aligned jog", "Hold tool attitude", "Rotate tool")
 
 
 def run(args):
+    if args.tune_controllers:
+        from arm_sim_tuning import tune
+
+        tune(args.tune_controllers, args.key_seed, args.tuning_trials)
+        return
     if args.uncertainty_benchmark:
         from arm_sim_uncertainty import run_benchmark
 
@@ -105,7 +112,8 @@ def run(args):
         if args.vision:
             from arm_sim_vision import VisionStream
             stream = VisionStream(*camera_size, camera.fov, .01 if task else MARKER_SIZE, args.yolo_weights,
-                                  publish_poses=args.ros or task is not None, panel_fallback=not task and not args.no_panel_fallback)
+                                  publish_poses=args.ros or task is not None, panel_fallback=not task and not args.no_panel_fallback,
+                                  publish_landmarks=args.ekf)
         next_frame = next_state = 0.
         if args.ros:
             from rclpy.signals import SignalHandlerOptions
@@ -121,7 +129,7 @@ def run(args):
             from arm_sim_gamepad import Gamepad
             gamepad = Gamepad()
         gamepad_status = ""
-        ramp = JerkRamp() if args.advanced_control else JogRamp()
+        ramp = JerkRamp(args.tuning.acceleration, args.tuning.jerk) if args.advanced_control else JogRamp()
         input_link = (JogTransport(args.input_delay_ms / 1000., args.input_loss,
                                    args.input_predict_ms / 1000., args.key_seed)
                       if args.input_delay_ms or args.input_loss or args.input_predict_ms else None)
@@ -146,6 +154,15 @@ def run(args):
         sensor_samples = 0
         separate_output = bool(plant.half_gap or feedback or transmission)
         q = plant.estimate
+        commanded_motor = plant.motor.copy()
+        estimator = (JointEKF(perf_counter(), q, plant.motor,
+                              output_sigma=np.hypot(feedback.radians_per_count / np.sqrt(12), np.deg2rad(args.ma600_noise_deg)))
+                     if args.ekf else None)
+        observer = DisturbanceObserver(args.tuning) if args.advanced_control else None
+        landmarks = ({tag: position + [-.0002, 0., 0.] for destination in (False, True)
+                      for tag, position in lock_markers(task.fixture, destination)} if task else
+                     {tag: np.array([BOARD_X - depth, BOARD_Y + y, BOARD_Z + z])
+                      for tag, y, z, depth, _ in MARKERS if tag != 42})
         button = PracticeButton()
         current_model = CurrentModel(arm, args.current_config, args.actuator_config if args.advanced_plant else None)
         force_estimate = None
@@ -213,10 +230,10 @@ def run(args):
             normal, distance = fixture_geometry()
             return assist_delta(delta, normal, "axis" if insertion_mode else fixture_mode,
                                 distance, force_estimate if plant.sensing else None, elapsed,
-                                target_force=args.target_force_n)
+                                target_force=args.target_force_n, tuning=args.tuning)
 
         def move(goal, jog_period=None, record_joint=True, clipped=None):
-            nonlocal q, observation_after, observation, motion_limit
+            nonlocal q, observation_after, observation, motion_limit, commanded_motor
             motion_limit = ""
             if current_model.electrical is not None:
                 active = abs(goal - q) > 1e-7
@@ -227,7 +244,7 @@ def run(args):
                         motion_limit = "Actuator derating"
             predicted_stop = False
             if args.advanced_control and plant.sensing:
-                candidate = plant.preview(goal)
+                candidate = plant.preview(plant.estimate + goal - q if estimator else goal)
                 delta = candidate - plant.actual
                 if np.linalg.norm(delta) > 1e-10:
                     safe = predictive_goal(arm, plant.actual, candidate, task)
@@ -239,7 +256,10 @@ def run(args):
             if recording is not None and record_joint:
                 record("joint", q=goal.tolist())
             previous_flank = plant.flank(q) if plant.half_gap else 0
-            q, blocked = plant.move(goal, jog_period)
+            command_goal = plant.estimate + goal - q if estimator else goal
+            commanded_motor = plant.encoder(command_goal)
+            measured, blocked = plant.move(command_goal, jog_period)
+            q = arm.bound(estimator.position) if estimator else measured
             if plant.sensing:
                 current_model.reaction(plant.actual, goal, blocked, clipped, perf_counter())
             if task:
@@ -327,6 +347,8 @@ def run(args):
             if args.advanced_control:
                 pieces.append(f"F:{fixture_mode}")
                 pieces.append("-- N" if force_estimate is None or force_estimate.confidence < .20 else f"{np.linalg.norm(force_estimate.wrench[:3]):.1f} N")
+            if estimator:
+                pieces.append(f"E{np.rad2deg(max(estimator.sigma)):.2f}°")
             if current_model.electrical is not None:
                 electrical = current_model.electrical.state
                 pieces.append(f"{electrical.bus_v:.1f} V")
@@ -414,11 +436,20 @@ def run(args):
                 dropped = ((args.ma600_drop_every and sensor_samples % args.ma600_drop_every == 0)
                            or sensor_rng.random() < args.ma600_drop_prob)
                 previous_q, healthy = q, plant.sensing
-                q = plant.refresh(sensor_now, received=not dropped)
+                measured = plant.refresh(sensor_now, received=not dropped)
+                if estimator:
+                    torque = (current_sample.iq * args.current_config.kt * args.current_config.sign
+                              if current_sample is not None and current_sample.valid(sensor_now) else np.zeros(6))
+                    estimator.advance(sensor_now, plant.motor, torque / args.actuator_config.stiffness, commanded_motor)
+                    if plant.sensing:
+                        estimator.output(*channel.last)
+                    q = arm.bound(estimator.position)
+                else:
+                    q = measured
                 changed = not np.array_equal(q, previous_q)
                 redraw |= changed or healthy != plant.sensing
                 if capture_pose and plant.sensing:
-                    capture_pose.add(*channel.last)
+                    capture_pose.add(*((estimator.stamp, q) if estimator else channel.last))
                     paired = capture_pose.ready(sensor_now, camera_at)
                     if paired is not None:
                         publish_camera(paired)
@@ -435,6 +466,15 @@ def run(args):
                 if changed:
                     links, point, attitude, _ = arm.forward(q)
             poses = stream.read_poses() if stream else None
+            if stream and estimator:
+                detected = stream.read_landmarks()
+                if detected is not None and plant.sensing:
+                    stamp, detections = detected
+                    measurement = landmark_observation(arm, camera, view.camera_link, landmarks, detections)
+                    if measurement is not None and estimator.camera(stamp, *measurement):
+                        q = arm.bound(estimator.position)
+                        links, point, attitude, _ = arm.forward(q)
+                        redraw = True
             if task and poses is not None:
                 key_camera_sample = poses
             if ros:
@@ -767,7 +807,12 @@ def run(args):
                     previous_lock_angle = task.lock_angle
                 current_sample = (current_model.sample(sample_now, plant.actual, 0. if task else button.travel,
                                                        key_turn=turning) if plant.sensing else None)
-                haptic_level = haptics.update(current_sample, sample_now, haptics_on and (not gamepad or pg.key.get_focused()))
+                corrected_sample = current_sample
+                if observer:
+                    _, distance = fixture_geometry()
+                    unloaded = distance > .075 and (task is None or not task.held) and not motion_limit
+                    corrected_sample = observer.update(current_sample, sample_now, unloaded)
+                haptic_level = haptics.update(corrected_sample, sample_now, haptics_on and (not gamepad or pg.key.get_focused()))
                 if gamepad:
                     gamepad.rumble(*haptic_level, focused=pg.key.get_focused())
                 if (old_sample is None) != (current_sample is None):
@@ -779,11 +824,12 @@ def run(args):
                 if gamepad:
                     redraw |= old_supported != gamepad.rumble_supported
                 if args.advanced_control:
-                    force_history.add(current_sample)
+                    force_history.add(corrected_sample)
                     paired = (force_history.match(channel.last[0], sample_now)
-                              if channel and plant.sensing else current_sample)
-                    force_estimate = estimate_force(arm.kinematics(q)[-1], paired,
-                                                    args.current_config, sample_now)
+                              if channel and plant.sensing else corrected_sample)
+                    paired_q = estimator.position_at(paired.stamp) if estimator and paired is not None else q
+                    force_estimate = (estimate_force(arm.kinematics(paired_q)[-1], paired, args.current_config, sample_now)
+                                      if paired_q is not None else None)
                     if current_model.electrical is not None and min(current_model.electrical.state.capacity) < .65:
                         force_estimate = None
                     redraw = True
@@ -797,11 +843,13 @@ def run(args):
                     redraw = True
                 if ros and current_sample is not None:
                     electrical = current_model.electrical.state if current_model.electrical else None
-                    ros.send_currents(current_sample, electrical, current_model.torque_feedforward, force_estimate)
+                    ros.send_currents(current_sample, electrical, current_model.torque_feedforward, force_estimate,
+                                      observer_sample=corrected_sample if observer else None, estimator=estimator)
             if ros and now >= next_state:
                 if feedback:
                     if plant.sensing:
-                        ros.send_state(q, links, button.presses, sample_at=channel.last[0])
+                        ros.send_state(q, links, button.presses, sample_at=estimator.stamp if estimator else channel.last[0],
+                                       velocity=estimator.velocity if estimator else None)
                 else:
                     ros.send_state(plant.actual if plant.half_gap or transmission else q, actual_links, button.presses)
                 next_state = now + 1. / 30
@@ -853,6 +901,9 @@ def main():
     parser.add_argument("--haptic-gain", type=float, default=1., help="current-feedback vibration gain")
     parser.add_argument("--no-haptics", action="store_true", help="disable PS4 vibration")
     parser.add_argument("--advanced", action="store_true", help="enable advanced controls and actuator physics")
+    parser.add_argument("--ekf", action="store_true", help="fuse delayed encoders, current and calibrated visual landmarks")
+    parser.add_argument("--tuning-config", type=Path, help="controller tuning JSON or tuning report")
+    parser.add_argument("--tuning-trials", type=int, default=1024)
     parser.add_argument("--advanced-control", action="store_true", help="enable jerk, force, and predictive collision assist")
     parser.add_argument("--advanced-plant", action="store_true", help="simulate electrical, thermal and transmission dynamics")
     parser.add_argument("--actuator-config", type=Path, help="JSON actuator physics parameters")
@@ -890,6 +941,7 @@ def main():
     parser.add_argument("--no-panel-fallback", action="store_true",
                         help="require the selected practice button tag itself to remain visible")
     key_modes = parser.add_mutually_exclusive_group()
+    key_modes.add_argument("--tune-controllers", type=Path, metavar="JSON")
     key_modes.add_argument("--uncertainty-benchmark", type=Path, metavar="JSON")
     key_modes.add_argument("--key-task", action="store_true", help="train a virtual two-lock key transfer")
     key_modes.add_argument("--key-benchmark", action="store_true", help="check transfer and key-task failures")
@@ -932,11 +984,16 @@ def main():
     try:
         args.current_config = CurrentConfig.load(args.current_config)
         args.actuator_config = ActuatorConfig.load(args.actuator_config)
+        args.tuning = ControlTuning.load(args.tuning_config)
     except (OSError, ValueError, TypeError) as exc:
-        parser.error(f"invalid current config: {exc}")
-    args.advanced_control |= args.advanced or args.fixture_mode != "free" or args.target_force_n > 0.
+        parser.error(f"invalid motor, actuator or controller configuration: {exc}")
+    args.advanced_control |= args.advanced or args.ekf or args.tuning_config is not None or args.fixture_mode != "free" or args.target_force_n > 0.
     args.advanced_plant |= args.advanced
-    args.joint_feedback = args.joint_feedback or ("ma600" if args.advanced_plant or args.ma600_noise_deg or args.ma600_drop_prob else "motor")
+    args.joint_feedback = args.joint_feedback or ("ma600" if args.advanced_plant or args.ekf or args.ma600_noise_deg or args.ma600_drop_prob else "motor")
+    if args.ekf and args.joint_feedback != "ma600":
+        parser.error("--ekf requires MA600 output feedback")
+    if not 1 <= args.tuning_trials <= 10000:
+        parser.error("tuning trials must be 1 to 10000")
     if not np.isfinite([args.input_delay_ms, args.input_loss, args.input_predict_ms, args.ma600_noise_deg,
                         args.ma600_drop_prob, args.target_force_n]).all() or not (
         0 <= args.input_delay_ms <= 500 and 0 <= args.input_loss <= 1 and 0 <= args.input_predict_ms <= 40

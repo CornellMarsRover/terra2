@@ -5,8 +5,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from arm_sim_contact import clearances
+from arm_sim_contact import clearances_at
 from arm_sim_current import CURRENT_MAX_AGE
+from arm_sim_observer import ControlTuning
+
+DEFAULT_TUNING = ControlTuning()
 
 
 @dataclass(frozen=True)
@@ -67,7 +70,16 @@ def constrain_translation(delta, normal, mode):
     return axial if mode == "axis" else delta - axial
 
 
-def assist_delta(delta, normal, fixture_mode, distance, estimate, elapsed, target_force=0.):
+def clutch_scale(distance, tuning):
+    return np.clip(distance / tuning.clutch_distance_m, tuning.min_clutch, 1.)
+
+
+def admittance_release(opposing, movement, elapsed, tuning):
+    return np.minimum(np.minimum(.020, np.maximum(0., opposing - tuning.force_deadband_n)
+                                 / tuning.admittance_damping) * elapsed, 2. * movement)
+
+
+def assist_delta(delta, normal, fixture_mode, distance, estimate, elapsed, target_force=0., tuning=DEFAULT_TUNING):
     """Scale only toward a known obstacle, then yield against measured resistance."""
     command = np.asarray(delta, float)
     if not command.any() or elapsed <= 0.:
@@ -78,7 +90,7 @@ def assist_delta(delta, normal, fixture_mode, distance, estimate, elapsed, targe
     axial = float(command @ normal)
     if axial > 0.:
         # Full speed outside 60 mm; a gradual clutch near contact.
-        scale = float(np.clip(distance / .06, .1, 1.))
+        scale = float(clutch_scale(distance, tuning))
         result -= normal * axial * (1. - scale)
     if estimate is not None and estimate.confidence >= .20:
         force = estimate.wrench[:3]
@@ -86,8 +98,8 @@ def assist_delta(delta, normal, fixture_mode, distance, estimate, elapsed, targe
         # give up to 20 mm/s in the opposite direction.
         direction = result / max(np.linalg.norm(result), 1e-12)
         opposing = -force @ direction
-        if opposing > 2.:
-            release = min(min(.020, (opposing - 2.) / 450.) * elapsed, 2. * np.linalg.norm(result))
+        if opposing > tuning.force_deadband_n:
+            release = admittance_release(opposing, np.linalg.norm(result), elapsed, tuning)
             result -= release * direction
     projected = constrain_translation(result, normal, fixture_mode)
     if (fixture_mode == "surface" and target_force > 0. and distance < .012
@@ -97,6 +109,21 @@ def assist_delta(delta, normal, fixture_mode, distance, estimate, elapsed, targe
         correction = np.clip(correction, -np.linalg.norm(projected), np.linalg.norm(projected))
         projected += normal * correction
     return projected
+
+
+def jerk_step(rate, acceleration, requested, elapsed, accel_limit, jerk_limit):
+    """In-place scalar or vector jerk shaping used by live control and tuning."""
+    neutral_or_reversed = (requested == 0.) | (requested * rate < 0.)
+    rate[neutral_or_reversed] = acceleration[neutral_or_reversed] = 0.
+    error = requested - rate
+    target_acc = np.sign(error) * np.minimum(accel_limit, np.sqrt(2 * jerk_limit * abs(error)))
+    acceleration += np.clip(target_acc - acceleration, -jerk_limit * elapsed, jerk_limit * elapsed)
+    change = acceleration * elapsed
+    reached = (change * error > 0.) & (abs(change) >= abs(error))
+    rate += change
+    rate[reached] = requested[reached]
+    acceleration[reached] = 0.
+    rate[requested == 0.] = acceleration[requested == 0.] = 0.
 
 
 class JerkRamp:
@@ -112,19 +139,7 @@ class JerkRamp:
             self.acceleration.fill(0.)
             return None
         requested = np.r_[command[0], command[1]]
-        neutral_or_reversed = (requested == 0.) | (requested * self.rate < 0.)
-        self.rate[neutral_or_reversed] = self.acceleration[neutral_or_reversed] = 0.
-        error = requested - self.rate
-        target_acc = np.sign(error) * np.minimum(self.accel_limit, np.sqrt(2 * self.jerk_limit * abs(error)))
-        self.acceleration += np.clip(target_acc - self.acceleration,
-                                     -self.jerk_limit * elapsed, self.jerk_limit * elapsed)
-        change = self.acceleration * elapsed
-        reached = (change * error > 0.) & (abs(change) >= abs(error))
-        self.rate += change
-        self.rate[reached] = requested[reached]
-        self.acceleration[reached] = 0.
-        self.rate[requested == 0.] = 0.
-        self.acceleration[requested == 0.] = 0.
+        jerk_step(self.rate, self.acceleration, requested, elapsed, self.accel_limit, self.jerk_limit)
         return self.rate[:3].copy(), float(self.rate[3])
 
 
@@ -173,7 +188,11 @@ def segment_distance(a, b, c, d):
 
 
 def self_penetration(arm, q):
-    links = arm.forward(q)[0][1:, :3, 3]
+    return capsule_penetration(arm.forward(q)[0])
+
+
+def capsule_penetration(links):
+    links = links[1:, :3, 3]
     # Conservative nonadjacent limb capsules, excluding nearby joint housings.
     radius = (.04, .045, .035, .03, .025)
     return np.array([max(0., radius[i] + radius[j] - segment_distance(*links[i:i+2], *links[j:j+2]))
@@ -185,13 +204,17 @@ def predictive_goal(arm, start, goal, fixture=None):
     delta = goal - start
     if not delta.any():
         return goal
-    initial = np.r_[clearances(arm, start, fixture), self_penetration(arm, start)]
+    def penetration_at(q):
+        links, point, attitude, _ = arm.forward(q)
+        return np.r_[clearances_at(links, point, attitude, fixture), capsule_penetration(links)]
+
+    initial = penetration_at(start)
     # Sample the real segment before the short projected braking horizon.
     steps = max(4, int(np.ceil(np.max(abs(delta)) / np.deg2rad(.5))))
     previous = 0.
     for factor in np.r_[np.linspace(0., 1., steps + 1)[1:], 1.5, 2., 3.]:
         candidate = arm.bound(start + factor * delta)
-        penetration = np.r_[clearances(arm, candidate, fixture), self_penetration(arm, candidate)]
+        penetration = penetration_at(candidate)
         if np.any(penetration > initial + 1e-6):
             fraction = previous if factor <= 1. else min(1., factor / 3.)
             return arm.bound(start + fraction * delta)

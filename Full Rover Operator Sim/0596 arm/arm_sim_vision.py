@@ -119,7 +119,7 @@ def publish_latest(queue, value):
 
 
 def display_stream(frames, targets, poses, stop, width, height, vertical_fov, tag_size, weights,
-                   panel_fallback):
+                   panel_fallback, landmarks=None):
     detector = TagDetector(width, height, vertical_fov, tag_size)
     objects = ObjectDetector(weights)
     cv2.setNumThreads(1)
@@ -160,6 +160,7 @@ def display_stream(frames, targets, poses, stop, width, height, vertical_fov, ta
                     next_object_frame = now + .20
                 visible = []
                 pose_array = []
+                landmark_array = []
                 panel_samples = []
                 optical = camera_in_base[:, [1, 2, 0]] * [-1, -1, 1]
                 estimated_optical = estimated_frame[:, [1, 2, 0]] * [-1, -1, 1]
@@ -176,9 +177,13 @@ def display_stream(frames, targets, poses, stop, width, height, vertical_fov, ta
                             captured_at, label, estimated_lens, feedback, normal=normal), outline, error,
                             base_position=xyz))
                         pose_array.append((tag_id, xyz, rotation_base))
+                        if landmarks is not None:
+                            landmark_array.append((tag_id, optical_xyz.copy(), error))
                         panel_samples.append((tag_id, feedback, estimated_optical @ rotation, error))
                 if poses is not None:
                     publish_latest(poses, (captured_at, pose_array))
+                if landmarks is not None:
+                    publish_latest(landmarks, (captured_at, landmark_array))
                 if objects.result is not None:
                     (stamp, origin, frame), boxes = objects.result
                     # Suppress an older box if the moving camera no longer matches its image.
@@ -245,15 +250,16 @@ def display_stream(frames, targets, poses, stop, width, height, vertical_fov, ta
 
 
 class VisionStream:
-    def __init__(self, width, height, vertical_fov, tag_size, weights=None, publish_poses=False, panel_fallback=True):
+    def __init__(self, width, height, vertical_fov, tag_size, weights=None, publish_poses=False, panel_fallback=True, publish_landmarks=False):
         context = mp.get_context("spawn")
         self.frames = context.Queue(maxsize=1)
         self.targets = context.Queue(maxsize=1)
         self.poses = context.Queue(maxsize=1) if publish_poses else None
+        self.landmarks = context.Queue(maxsize=1) if publish_landmarks else None
         self.stop = context.Event()
         self.process = context.Process(
             target=display_stream, args=(self.frames, self.targets, self.poses, self.stop, width, height,
-                                         vertical_fov, tag_size, weights, panel_fallback),
+                                         vertical_fov, tag_size, weights, panel_fallback, self.landmarks),
             daemon=True,
         )
         self.process.start()
@@ -278,6 +284,14 @@ class VisionStream:
         except Empty:
             return None
 
+    def read_landmarks(self):
+        if self.landmarks is None:
+            return None
+        try:
+            return self.landmarks.get_nowait()
+        except Empty:
+            return None
+
     def close(self):
         self.stop.set()
         self.process.join(timeout=.5)
@@ -289,3 +303,5 @@ class VisionStream:
         self.targets.close()
         if self.poses is not None:
             self.poses.close()
+        if self.landmarks is not None:
+            self.landmarks.close()

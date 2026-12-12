@@ -28,6 +28,8 @@ for(const name of scene.feeds.keys()){
   const canvas=document.createElement('canvas');canvas.setAttribute('aria-label',name+' simulated camera');card.append(heading,canvas);
   $('#feeds').append(card);cams.set(name,canvas);
 }
+const feedEntries=[...cams];
+const hud=Object.fromEntries(['gamepad','mode','vx','vy','yaw','tcp'].map(id=>[id,$('#'+id)]));
 const wheelRows=['Front left','Front right','Rear left','Rear right'].map(name=>{
   const row=document.createElement('div');row.className='wheel';row.textContent=name;
   const number=document.createElement('span');row.append(number);$('#wheels').append(row);return number;
@@ -139,27 +141,26 @@ function update(t){
   const due=t-(update.lastHud??-Infinity)>=85;
   if(due){
     update.lastHud=t;
-    $('#gamepad').textContent=pad?(result.locked?'Center sticks':'Gamepad ready'):(pads.length?'Unsupported mapping':'No gamepad');
-    $('#mode').textContent=paused?'PAUSED':ros&&!ros.fresh(t)?'ROS LINK OFFLINE':mode.toUpperCase()+' INPUT';
+    hud.gamepad.textContent=pad?(result.locked?'Center sticks':'Gamepad ready'):(pads.length?'Unsupported mapping':'No gamepad');
+    hud.mode.textContent=paused?'PAUSED':ros&&!ros.fresh(t)?'ROS LINK OFFLINE':mode.toUpperCase()+' INPUT';
     const [vx,vy,w]=state.twist??[0,0,0];
-    $('#vx').textContent=vx.toFixed(2)+' m/s';
-    $('#vy').textContent=vy.toFixed(2)+' m/s';
-    $('#yaw').textContent=degrees(w).toFixed(1)+'°/s';
+    hud.vx.textContent=vx.toFixed(2)+' m/s';
+    hud.vy.textContent=vy.toFixed(2)+' m/s';
+    hud.yaw.textContent=degrees(w).toFixed(1)+'°/s';
     state.wheels.forEach(({angle,speed},i)=>wheelRows[i].textContent=degrees(angle).toFixed(0)+'° / '+speed.toFixed(2)+' m/s');
     sliders.forEach(({input,output,angleDisplay},i)=>{
       if(document.activeElement!==input)input.value=angleDisplay(state.q[i]);
       output.textContent=angleDisplay(state.q[i]).toFixed(1)+'°';
     });
     const tip=fk(scene.chain,state.q).point.toArray().map(x=>x.toFixed(3));
-    $('#tcp').textContent='Arm-base XYZ '+tip.join(' / ')+' m · grip '+Math.round(state.grip*100)+'%'+(state.limited?' · reach limited':'');
+    hud.tcp.textContent='Arm-base XYZ '+tip.join(' / ')+' m · grip '+Math.round(state.grip*100)+'%'+(state.limited?' · reach limited':'');
   }
   if(!document.hidden && t-(update.lastDraw??-Infinity)>=40){
     update.lastDraw=t;
     const preview=new Map();
     if(view==='cameras'||(view==='drive'&&!lite)){
-      const feeds=[...cams];
-      update.camera=((update.camera??-1)+1)%feeds.length;
-      preview.set(...feeds[update.camera]);
+      update.camera=((update.camera??-1)+1)%feedEntries.length;
+      preview.set(...feedEntries[update.camera]);
     }
     scene.draw(state,view==='cameras'?null:twin,preview);
     if(ros&&rosCameras)ros.capture(t,scene.capture);

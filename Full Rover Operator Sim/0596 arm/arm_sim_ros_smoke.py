@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 from time import perf_counter
@@ -130,7 +131,7 @@ def main():
         executor.shutdown()
 
 
-def rendered(ekf=False):
+def rendered(ekf=False, feedback_rearm=False):
     """Run the stock render loop and verify it with a separate DDS node."""
     if not sys.platform.startswith("linux"):
         raise SystemExit("--rendered requires Linux (or WSL) with a display.")
@@ -239,6 +240,31 @@ def rendered(ekf=False):
         move_to(press, 2)
         move_to(standoff, 2)
 
+    def check_feedback_rearm(process):
+        # Keep publishing a fresh jog while the local child process is stopped.
+        # The feedback watchdog, not the command timeout, must disarm the jog.
+        def active():
+            send_jog(rates=(0., -.22, 0.))
+
+        before = np.array(messages["state"].position)
+        stamp = key(messages["state"].header)
+        process.send_signal(signal.SIGSTOP)
+        try:
+            spin_for(.22, active)
+        finally:
+            process.send_signal(signal.SIGCONT)
+        spin_for(.60, active)
+        assert key(messages["state"].header) != stamp, "Joint feedback did not recover."
+        held = np.array(messages["state"].position)
+        np.testing.assert_allclose(held, before, atol=.0015, rtol=0.,
+                                   err_msg="Held jog resumed after feedback loss without neutral input.")
+        spin_for(.35, lambda: send_jog(rates=(0., 0., 0.)))
+        spin_for(.90, active)
+        resumed = np.linalg.norm(np.array(messages["state"].position) - held)
+        held_error = np.linalg.norm(held - before)
+        assert resumed > .015, "Neutral did not rearm jog."
+        print(f"Feedback rearm: held joint drift {held_error:.5f} rad; resumed motion {resumed:.5f} rad.")
+
     process = None
     try:
         spin_for(.4)
@@ -277,6 +303,8 @@ def rendered(ekf=False):
         np.testing.assert_allclose(messages["state"].position, settled, atol=.0015, rtol=0.)
         assert len(pixels) > 1, "Rendered camera did not change during the jog."
         assert {12, 27, 42} <= tags, f"Practice tags missing from rendered pixels: {sorted(tags)}."
+        if feedback_rearm:
+            check_feedback_rearm(process)
         if not ekf:
             check_button()
         process.terminate()
@@ -298,7 +326,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rendered", action="store_true", help="Linux: launch and exercise the real desktop renderer")
     parser.add_argument("--ekf", action="store_true", help="exercise state fusion with delayed MA600 feedback")
+    parser.add_argument("--feedback-rearm", action="store_true",
+                        help="pause the local sim child and test delayed feedback rearm")
     args = parser.parse_args()
+    if args.feedback_rearm and not args.ekf:
+        parser.error("--feedback-rearm requires --ekf")
     if args.ekf and not args.rendered:
         parser.error("--ekf requires --rendered")
-    rendered(args.ekf) if args.rendered else main()
+    rendered(args.ekf, args.feedback_rearm) if args.rendered else main()

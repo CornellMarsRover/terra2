@@ -211,6 +211,11 @@ For the live ROS 2 checks with delayed encoder feedback, add `--ekf` to the
 diagnostics alongside camera, jog and timeout behavior. Run the stock
 `--rendered` mode for the separate virtual-button test.
 
+Add `--feedback-rearm` to the `--rendered --ekf` command to pause the local
+simulator process for 220 ms while sending fresh jog commands. The test
+checks that jogging stays off when feedback returns and resumes only after
+a neutral command. It uses no rover hardware.
+
 ## Advanced control and actuator simulation
 
 ```sh

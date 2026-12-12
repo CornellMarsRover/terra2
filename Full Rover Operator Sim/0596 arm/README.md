@@ -133,7 +133,7 @@ python arm_sim.py --ps4 --key-task --haptic-gain 1.5
 ```
 
 The joint panel shows signed q-axis current (Iq, in amperes) and the residual
-after subtracting expected free-motion current. J1* has an unconfirmed actuator.
+after subtracting expected free-motion current. J1* has a provisional torque coefficient for its EC-42 motor.
 Press H to enable or disable haptics. `--no-haptics` starts with vibration off.
 The large rumble motor responds to the strongest residual among J1-J3.
 The small rumble motor responds to J4-J6. Holding against the panel or a
@@ -143,14 +143,19 @@ stops. Focus loss, stale feedback and application exit stop vibration.
 
 | Joint | Actuator | Nominal output Nm/A used |
 | --- | --- | ---: |
-| J1 Base | Not specified | 5.0 (placeholder) |
+| J1 Base | EC-42 with 100:1 reduction | 4.0 (provisional) |
 | J2 Shoulder | AKH70-48 | 8.8123 |
 | J3 Elbow | AK80-64 | 48 / 7 |
 | J4 First rotate | AK60-39 V3 | 3.4616 |
 | J5 Wrist | AK60-39 V3 | 3.4616 |
 | J6 Second rotate | AK45-36 | 3.9790 |
 
-The values are provisional (the elbow uses the rated torque/current ratio).
+The EC-42 winding and gearbox efficiency are not specified. The base uses
+a provisional 0.05 Nm/A motor coefficient and 80% gearbox efficiency, so the
+100:1 reduction yields 4.0 Nm/A at the output. Replace the first value in
+`kt` with the calibrated output coefficient (motor coefficient times 100
+times gearbox efficiency). The other values are provisional as well (the
+elbow uses the rated torque/current ratio).
 The original actuator electronics and moteus may use different current
 conventions. The URDF has visual geometry only, so link mass, center of mass,
 inertia, drag, motor sign and contact stiffness are estimates. Use

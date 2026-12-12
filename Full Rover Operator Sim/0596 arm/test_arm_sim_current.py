@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from arm_sim_backlash import ShoulderBacklash
-from arm_sim_current import CurrentConfig, CurrentHaptics, CurrentModel, MotorCurrents, query_moteus_currents
+from arm_sim_current import BASE_REDUCTION, MOTORS, CurrentConfig, CurrentHaptics, CurrentModel, MotorCurrents, query_moteus_currents
 from arm_sim_key import KeyFixture, KeyTask, roll_frame, solve_key_jog
 from arm_sim_model import Arm0596
 
@@ -15,6 +15,11 @@ class CurrentFeedbackTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.arm = Arm0596()
+
+    def test_base_motor_uses_reduction_and_config_override(self):
+        self.assertEqual(MOTORS[0], "EC-42 (100:1)")
+        self.assertEqual(BASE_REDUCTION, 100.)
+        self.assertAlmostEqual(CurrentConfig.load().kt[0], 4.)
 
     def test_gravity_and_motion_do_not_trigger_haptics(self):
         model = CurrentModel(self.arm)

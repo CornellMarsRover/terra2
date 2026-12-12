@@ -13,10 +13,15 @@ import numpy as np
 
 
 JOINTS = ("Base", "Shoulder", "Elbow", "Rotate 1", "Wrist", "Rotate 2")
-MOTORS = ("Unspecified", "AKH70-48", "AK80-64", "AK60-39 V3", "AK60-39 V3", "AK45-36")
-# Base is a placeholder. Other coefficients are manufacturer nominal values
-# (elbow 48 Nm / 7 A); motor convention, sign and gearbox losses require calibration.
-DEFAULT_KT = (5., 8.8123, 48. / 7., 3.4616, 3.4616, 3.9790)
+MOTORS = ("EC-42 (100:1)", "AKH70-48", "AK80-64", "AK60-39 V3", "AK60-39 V3", "AK45-36")
+BASE_REDUCTION = 100.
+# The winding and gearbox efficiency are pending identification and measurement.
+BASE_MOTOR_KT = .05  # Nm/A, provisional motor-shaft coefficient
+BASE_GEAR_EFFICIENCY = .8
+# Other coefficients are manufacturer nominal output values (elbow 48 Nm / 7 A).
+# Current convention, sign and gearbox losses require calibration.
+DEFAULT_KT = (BASE_MOTOR_KT * BASE_REDUCTION * BASE_GEAR_EFFICIENCY,
+              8.8123, 48. / 7., 3.4616, 3.4616, 3.9790)
 CURRENT_MAX_AGE = .15
 
 

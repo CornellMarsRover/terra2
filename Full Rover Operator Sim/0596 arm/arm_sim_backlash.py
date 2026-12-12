@@ -16,9 +16,10 @@ def shoulder_output(encoder, previous, half_gap, flank):
 
 
 class ShoulderBacklash:
-    def __init__(self, arm, gap_rad=0., compensation=False, calibrated_bias=None, feedback=None, channel=None, fixture=None):
+    def __init__(self, arm, gap_rad=0., compensation=False, calibrated_bias=None, feedback=None, channel=None, fixture=None, transmission=None):
         self.arm = arm
         self.fixture = fixture
+        self.transmission = transmission
         self.feedback = feedback
         self.channel = channel
         self.sensing = channel is None
@@ -56,12 +57,11 @@ class ShoulderBacklash:
 
     def preview(self, estimate):
         encoder = self.encoder(estimate)
-        if not self.half_gap:
-            return encoder
-        previous = getattr(self, "actual", encoder)[SHOULDER]
-        flank = self.flank(estimate) if self.load_override is None else self.load_override
-        encoder[SHOULDER] = shoulder_output(encoder[SHOULDER], previous, self.half_gap, flank)
-        return encoder
+        previous = getattr(self, "actual", encoder)
+        if self.half_gap:
+            flank = self.flank(estimate) if self.load_override is None else self.load_override
+            encoder[SHOULDER] = shoulder_output(encoder[SHOULDER], previous[SHOULDER], self.half_gap, flank)
+        return encoder if self.transmission is None else self.transmission.output(encoder, previous)
 
     def accept(self, goal, actual):
         self.motor = self.encoder(goal)
@@ -83,7 +83,8 @@ class ShoulderBacklash:
         if self.channel is None:
             return self.estimate
         if received:
-            measurement = self.feedback.measured if valid else np.full(6, np.nan)
+            measurement = (self.feedback.sample(self.actual) if self.feedback.noise_rad else
+                           self.feedback.measured) if valid else np.full(6, np.nan)
             self.channel.submit(now, measurement)
         angles = self.channel.read(now)
         self.sensing = angles is not None
@@ -99,6 +100,19 @@ class ShoulderBacklash:
         if self.sensing and not active:
             self.jog_armed = True
         return self.sensing and self.jog_armed
+
+    def update_transmission_load(self, torque):
+        if self.transmission is None:
+            return
+        self.transmission.update_load(torque)
+        # Passive elastic deflection while the motor holds its last position.
+        physical = self.preview(self.estimate)
+        reached, _ = guarded_motion(self.arm, self.actual, physical, self.fixture)
+        self.actual = reached
+        if self.feedback:
+            measured = self.feedback.sample(self.actual)
+            if self.channel is None:
+                self.estimate = measured
 
     def set_load(self, flank):
         """Apply external shoulder load while the motor command stays fixed."""
@@ -136,7 +150,7 @@ class ShoulderBacklash:
         reached, blocked = guarded_motion(self.arm, self.actual, actual, self.fixture)
         if not blocked:
             self.accept(goal, actual)
-        elif not self.half_gap and not self.feedback:
+        elif not self.half_gap and not self.feedback and self.transmission is None:
             self.accept(reached, reached)
         else:
             # Keep encoder and output coherent when a contact stops a move partway.

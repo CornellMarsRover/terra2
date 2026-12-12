@@ -74,16 +74,26 @@ class MotorCurrents:
 class CurrentModel:
     """Approximate free-motion torque plus a virtual compliant contact reaction."""
 
-    def __init__(self, arm, config=None):
+    def __init__(self, arm, config=None, actuator=None):
         self.arm = arm
         self.config = config or CurrentConfig.load()
         self.previous = None
         self.velocity = np.zeros(6)
         self.contact = np.zeros(6)
         self.contact_until = -np.inf
+        self.dynamics = self.electrical = self.nominal_electrical = None
+        self.torque_feedforward = np.zeros(6)
+        if actuator is not None:
+            from arm_sim_dynamics import ElectricalPlant, RigidDynamics
+
+            self.dynamics = RigidDynamics(arm, self.config, actuator)
+            self.electrical = ElectricalPlant(self.config, actuator)
+            self.nominal_electrical = ElectricalPlant(self.config, actuator)
 
     def expected_torque(self, q, velocity, acceleration):
         c = self.config
+        if self.dynamics is not None:
+            return self.dynamics.torque(q, velocity, acceleration)
         pivots, rotations, point, _, jacobian = self.arm.kinematics(q)
         ends = np.vstack((pivots[1:], point + rotations[-1] @ np.array([.08, 0., 0.])))
         centers = pivots + np.asarray(c.com_fraction)[:, None] * (ends - pivots)
@@ -122,6 +132,7 @@ class CurrentModel:
     def sample(self, now, q, button_travel=0., *, key_turn=0.):
         c = self.config
         acceleration = np.zeros(6)
+        dt = 1. / 30
         if self.previous is not None:
             stamp, old_q = self.previous
             dt = now - stamp
@@ -131,7 +142,8 @@ class CurrentModel:
                 acceleration = np.clip((next_velocity - self.velocity) / dt, -12., 12.)
                 self.velocity = next_velocity
         self.previous = now, q.copy()
-        expected = self.expected_torque(q, self.velocity, acceleration) / c.kt * c.sign
+        self.torque_feedforward = self.expected_torque(q, self.velocity, acceleration)
+        expected = self.torque_feedforward / c.kt * c.sign
         torque = self.contact.copy() if now < self.contact_until else np.zeros(6)
         if button_travel > 0. or key_turn:
             jacobian = self.arm.kinematics(q)[-1]
@@ -139,6 +151,9 @@ class CurrentModel:
             # provisional 1.2 Nm turning resistance.
             torque += jacobian.T @ np.array([1200. * button_travel, 0., 0., 1.2 * key_turn, 0., 0.])
         actual = expected + torque / c.kt * c.sign
+        if self.electrical is not None:
+            actual = self.electrical.step(actual, self.velocity * c.sign, dt).iq
+            expected = self.nominal_electrical.step(expected, self.velocity * c.sign, dt).iq
         return MotorCurrents(now, actual, np.zeros(6), expected)
 
 

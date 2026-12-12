@@ -77,3 +77,19 @@ def guarded_key_goal(arm, q, point, attitude, jacobian, target, orientation, per
 
 def insertion_input(translation, roll, enabled):
     return (np.array([translation[0], 0., 0.]), 0.) if enabled else (translation, roll)
+
+
+def seated_roll_input(task, point, attitude, translation, roll):
+    """Keep a small axial reserve when rolling a seated virtual key.
+
+    The simulated MA600 quantization and gearbox flex can otherwise push the
+    tip through the hard lock bottom during a nominally pure roll.
+    """
+    if not task.seated or not roll or abs(translation[0]) > 1e-8:
+        return translation, roll
+    tip_x = (point + attitude @ task.nominal_tip)[0]
+    reserve_x = task.fixture.panel_x + task.fixture.depth - .0008
+    correction = float(np.clip(reserve_x - tip_x, -.0006, 0.))
+    adjusted = translation.copy()
+    adjusted[0] = correction
+    return adjusted, 0. if correction < -.00015 else roll

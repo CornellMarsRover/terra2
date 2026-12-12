@@ -186,6 +186,90 @@ References: [moteus register reference](https://mjbots.github.io/moteus/protocol
 [CubeMars AK manual](https://www.cubemars.com/data/cms/202610/ak-series-motor-module-v3-driver-software-user-manual-en.pdf),
 [AK80-64 specifications](https://www.cubemars.com/goods.php?id=1143).
 
+## Advanced control and actuator simulation
+
+```sh
+python arm_sim.py --advanced --ps4 --key-task
+python arm_sim.py --advanced --ps4 --vision --ma600-delay-ms 30 --ma600-noise-deg .03 --ma600-drop-prob .05 --input-delay-ms 40 --input-loss .05 --input-predict-ms 25
+```
+
+`--advanced` enables both `--advanced-control` and `--advanced-plant`.
+Use the separate flags to compare them against normal teleoperation.
+The plant selects simulated MA600 output feedback by default (override with
+`--joint-feedback motor`). The controller uses the existing collision guard
+in every mode. It also examines a short projected joint path with
+centerline-based self-collision envelopes. This is a conservative geometry
+approximation pending complete collision CAD.
+
+Press F to cycle the virtual fixture through free, axis, surface, and rotation.
+The key uses the fixture's insertion axis. In other scenes, the selected
+camera target normal is used when it is fresh, with a practice-panel normal
+as the default. The axis mode projects translation onto the normal; surface
+projects it onto the plane. Rotation holds TCP position while the right
+stick roll input rotates around the normal. In key mode, roll holds the
+nominal key tip and creates a small axial reserve for seated turns in advanced mode. Press I again to leave the depth-only insertion mode.
+Use `--fixture-mode` to select a starting mode. For example,
+
+```sh
+python arm_sim.py --advanced-control --ps4 --fixture-mode surface --target-force-n 5
+```
+
+The optional surface pressure correction acts during tangential operator
+input near the surface. It yields when estimated force is above the target and
+advances slowly when below it. It stops when input is released or current
+and encoder samples cannot be paired. Applied forces are approximate.
+Admittance and adaptive clutch reduce commanded travel toward obstacles;
+retraction remains available. Jerk shaping governs continuous joystick
+starts and changes. Neutral, reversal and watchdog stops take priority.
+
+The virtual motor model computes coupled mass, gravity, Coriolis, friction,
+and acceleration torque. It uses the feedforward torque estimate to drive an
+averaged RL current loop. Each motor has a winding thermal node; each moteus
+controller has a separate thermal node. The shared battery voltage sags with
+load. Available current and thermal capacity scale incremental joint motion.
+The gearbox model includes output-referred stiffness and hysteretic play.
+The motion plant remains kinematic with quasistatic deflection and capacity
+scaling; it does not integrate rigid-body acceleration or solve motor PWM.
+Battery regeneration and heat flow between motor and controller are omitted.
+
+`--actuator-config parameters.json` overrides mass-related link inertia,
+electrical, thermal, and gearbox estimates. Supported six-element arrays
+in J1-J6 order are `ratios`, `efficiency`, `resistance` (ohms),
+`inductance` (H), `current_limit` (A), `link_inertia` (kg m²), `coulomb`
+(Nm), `backlash_deg`, `stiffness` (Nm/rad), `thermal_capacity` (J/K),
+`thermal_resistance` (K/W), `driver_resistance` (ohms),
+`driver_thermal_capacity`, and `driver_thermal_resistance`.
+Scalar values are `supply_v`, `bus_resistance`, `ambient_c`, `derate_c`, and
+`shutdown_c`. The established `--current-config` sets masses, center-of-mass
+fractions, reflected inertia, drag, and effective output torque constants.
+These numerical defaults are simulation assumptions and must be calibrated
+against installed motors, reducers, MA600 measurements and measured loads.
+Existing shoulder backlash settings remain authoritative for J2 play.
+
+ROS 2 publishes `/arm0596_sim/estimated_external_wrench` as WrenchStamped
+with forces and moments about the TCP expressed in the arm base frame.
+It publishes each motor's thermal state, capacity, bus estimates and
+`feedforward_nm` in the existing motor_currents diagnostics when the advanced
+plant is enabled. Wrench confidence measures residual observability and
+a nominal current uncertainty floor. It does not certify force accuracy.
+
+### Uncertainty benchmark
+
+```sh
+python arm_sim.py --uncertainty-benchmark uncertainty.json --uncertainty-trials 200 --key-seed 596
+```
+
+This repeatable headless study varies assumed mass, inertia, torque constants,
+winding resistance, gearbox efficiency, stiffness and backlash, encoder
+noise, transport delay and loss, source resistance, and applied contact
+force. It records force estimation error, measured end-effector lag, input
+prediction error against the same delayed input without prediction, stale
+sample fractions, pressure-command reduction, bus sag, and temperatures.
+A 30-second simultaneous-load pulse probes electrical and thermal sensitivity.
+The JSON includes percentiles and Spearman rank correlations. The scripted
+joint motion and contact wrench probe sensors and the approximate models;
+they are not scored mission completions or hardware performance estimates.
+
 ## Test shoulder backlash
 
 Enable a 0.55° full gearbox gap and the loaded-flank and camera compensation:

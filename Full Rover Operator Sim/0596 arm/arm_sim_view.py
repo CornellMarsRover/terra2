@@ -374,14 +374,14 @@ class View:
 
     def draw_panel(self, angles, point, rpy, mode, step, status, gamepad_status="",
                    clutch=False, assist=False, target_label="", moving_upright=False, presses=0, shoulder_readout="", key_tag_cue="",
-                   current_sample=None, haptics_on=True, haptic_level=(0., 0.), rumble_supported=None):
+                   current_sample=None, haptics_on=True, haptic_level=(0., 0.), rumble_supported=None, advanced_status=""):
         task = self.key_task
         score = () if task is None else (task.grasped, task.extracted, task.seated, task.turned,
                                           task.insertion_attempts, task.held)
         current_values = () if current_sample is None else tuple(zip(current_sample.iq.round(1),
                                                                          current_sample.residual.round(1)))
         key = (tuple(angles.round(1)), tuple(point.round(4)), tuple(rpy.round(1)), mode,
-               step, status, gamepad_status, clutch, assist, target_label, moving_upright, presses, shoulder_readout, score, key_tag_cue, current_values, haptics_on, tuple(np.round(haptic_level, 1)), rumble_supported)
+               step, status, gamepad_status, clutch, assist, target_label, moving_upright, presses, shoulder_readout, score, key_tag_cue, current_values, haptics_on, tuple(np.round(haptic_level, 1)), rumble_supported, advanced_status)
         now = perf_counter()
         feedback_changed = self.panel_key is None or key[3:] != self.panel_key[3:]
         if feedback_changed or key != self.panel_key and now >= self.panel_next:
@@ -401,7 +401,8 @@ class View:
             ):
                 pg.draw.rect(self.panel, TEAL if enabled else (213, 221, 214), box, border_radius=4)
                 label(title, box[0] + 9, box[1] + 1, PANEL if enabled else INK)
-            label("Tool pose / arm base", 24, 100, TEAL)
+            label("Tool pose" if advanced_status else "Tool pose / arm base", 24, 100, TEAL)
+            label(advanced_status, 111, 100, TEAL, self.small)
             label("        X        Y        Z", 23, 124, MUTED, self.mono)
             label(f"mm {point[0]*1000:8.1f} {point[1]*1000:8.1f} {point[2]*1000:8.1f}", 18, 145, INK, self.mono)
             label(f"RPY   {rpy[0]:7.1f} {rpy[1]:7.1f} {rpy[2]:7.1f}°", 20, 170, INK, self.mono)

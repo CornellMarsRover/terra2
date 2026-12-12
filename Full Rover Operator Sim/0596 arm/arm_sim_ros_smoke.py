@@ -10,7 +10,7 @@ from time import perf_counter
 import numpy as np
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray
-from geometry_msgs.msg import TwistStamped
+from geometry_msgs.msg import TwistStamped, WrenchStamped
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -22,6 +22,8 @@ from visualization_msgs.msg import MarkerArray
 
 from arm_sim_backlash import ShoulderBacklash
 from arm_sim_current import CurrentModel
+from arm_sim_dynamics import ActuatorConfig
+from arm_sim_advanced_control import estimate_force
 from arm_sim_camera import ArmCamera, BOARD_Y, BUTTON_START, BUTTON_Z, DEFAULT_CAMERA_LINK
 from arm_sim_ma600 import MA600Channel, MA600Feedback
 from arm_sim_model import Arm0596, JOG_AZIMUTH_SPEED, JOG_LINEAR_SPEED, cylindrical_jog
@@ -53,6 +55,7 @@ def main():
 
     observer.create_subscription(JointState, topics + "joint_states", save("state"), 5)
     observer.create_subscription(DiagnosticArray, topics + "motor_currents", save("current"), qos_profile_sensor_data)
+    observer.create_subscription(WrenchStamped, topics + "estimated_external_wrench", save("wrench"), qos_profile_sensor_data)
     observer.create_subscription(Image, topics + "camera/image_raw", save("image"), qos_profile_sensor_data)
     observer.create_subscription(CameraInfo, topics + "camera/camera_info", save("info"), qos_profile_sensor_data)
     publisher = observer.create_publisher(TwistStamped, topics + "jog", 5)
@@ -62,7 +65,7 @@ def main():
         until(executor, lambda: publisher.get_subscription_count()
               and bridge.state.get_subscription_count() and bridge.image.get_subscription_count()
               and bridge.info.get_subscription_count() and bridge.currents.get_subscription_count()
-              and bridge.count_subscribers("/tf"),
+              and bridge.wrench.get_subscription_count() and bridge.count_subscribers("/tf"),
               "ROS discovery did not finish")
         message = TwistStamped()
         message.twist.linear.x = .025
@@ -87,12 +90,18 @@ def main():
         width, height = 320, 240
         bridge.send_state(measured, links, 0, sample_at=revision)
         bridge.send_image((revision, bytes(width * height * 3), lens, frame))
-        current = CurrentModel(arm).sample(revision, measured)
-        bridge.send_currents(current)
-        until(executor, lambda: len(messages) == 4, "Measured state, RGB, current and CameraInfo did not arrive")
+        model = CurrentModel(arm, actuator=ActuatorConfig.load())
+        current = model.sample(revision, measured)
+        force = estimate_force(arm.kinematics(measured)[-1], current, model.config, revision)
+        bridge.send_currents(current, model.electrical.state, model.torque_feedforward, force)
+        until(executor, lambda: len(messages) == 5, "Measured state, RGB, current, wrench and CameraInfo did not arrive")
         statuses = messages["current"].status
         assert len(statuses) == 6
         assert messages["current"].header.stamp == messages["state"].header.stamp
+        assert messages["wrench"].header.stamp == messages["state"].header.stamp
+        assert "motor_c" in {value.key for value in statuses[0].values}
+        np.testing.assert_allclose([messages["wrench"].wrench.force.x, messages["wrench"].wrench.force.y,
+                                    messages["wrench"].wrench.force.z], force.wrench[:3])
         np.testing.assert_allclose([float(entry.values[0].value) for entry in statuses], current.iq)
         image_stamp = Time.from_msg(messages["image"].header.stamp)
         assert messages["image"].header == messages["info"].header

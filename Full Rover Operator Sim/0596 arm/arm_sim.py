@@ -19,12 +19,14 @@ from arm_sim_contact import PracticeButton
 from arm_sim_backlash import ShoulderBacklash
 from arm_sim_capture import CapturePose
 from arm_sim_current import CurrentConfig, CurrentHaptics, CurrentModel
+from arm_sim_dynamics import ActuatorConfig, Transmission
+from arm_sim_advanced_control import ForceHistory, JerkRamp, JogTransport, assist_delta, estimate_force, predictive_goal
 from arm_sim_key import KeyFixture, KeyTask, lock_tag_cue
-from arm_sim_key_control import KeyApproach, guarded_key_goal, insertion_input
+from arm_sim_key_control import KeyApproach, guarded_key_goal, insertion_input, seated_roll_input
 from arm_sim_ma600 import DEFAULT_MA600_BITS, MA600Channel, MA600Feedback
 from arm_sim_camera import (
     DEFAULT_CAMERA_FOV, DEFAULT_CAMERA_LINK, DEFAULT_CAMERA_RPY, DEFAULT_CAMERA_XYZ, MARKER_SIZE, ArmCamera,
-    stop_at_panel,
+    BOARD_X, BOARD_Y, BOARD_Z, stop_at_panel,
 )
 
 
@@ -32,6 +34,13 @@ MODES = ("Forearm-aligned jog", "Hold tool attitude", "Rotate tool")
 
 
 def run(args):
+    if args.uncertainty_benchmark:
+        from arm_sim_uncertainty import run_benchmark
+
+        run_benchmark(Arm0596(tcp_xyz=args.tcp, tcp_rpy=np.deg2rad(args.tcp_rpy)),
+                      args.current_config, args.actuator_config, args.uncertainty_benchmark,
+                      args.uncertainty_trials, args.key_seed)
+        return
     if args.key_replay:
         from arm_sim_key_trace import replay
 
@@ -112,7 +121,11 @@ def run(args):
             from arm_sim_gamepad import Gamepad
             gamepad = Gamepad()
         gamepad_status = ""
-        ramp = JogRamp()
+        ramp = JerkRamp() if args.advanced_control else JogRamp()
+        input_link = (JogTransport(args.input_delay_ms / 1000., args.input_loss,
+                                   args.input_predict_ms / 1000., args.key_seed)
+                      if args.input_delay_ms or args.input_loss or args.input_predict_ms else None)
+        sensor_rng = np.random.default_rng(args.key_seed)
         clutch = False
         assist = args.backlash_compensation == "camera" and not task
         observation = None
@@ -121,18 +134,26 @@ def run(args):
         pg.key.set_repeat(250, 70)
         bias = None if args.shoulder_bias_deg is None else np.deg2rad(args.shoulder_bias_deg)
         feedback = (MA600Feedback(args.ma600_bits, np.deg2rad(args.ma600_zero_error_deg),
-                                   np.deg2rad(args.ma600_zero_correction_deg))
+                                   np.deg2rad(args.ma600_zero_correction_deg),
+                                   noise_rad=np.deg2rad(args.ma600_noise_deg), seed=args.key_seed)
                     if args.joint_feedback == "ma600" else None)
         channel = MA600Channel(args.ma600_delay_ms / 1000.) if feedback else None
+        transmission = Transmission(args.actuator_config) if args.advanced_plant else None
         plant = ShoulderBacklash(arm, np.deg2rad(args.shoulder_backlash_deg),
-                                 args.backlash_compensation != "off", bias, feedback, channel, task)
+                                 args.backlash_compensation != "off", bias, feedback, channel, task, transmission)
         capture_pose = CapturePose() if channel and (stream or ros) else None
         next_sensor = 0.
         sensor_samples = 0
-        separate_output = bool(plant.half_gap or feedback)
+        separate_output = bool(plant.half_gap or feedback or transmission)
         q = plant.estimate
         button = PracticeButton()
-        current_model = CurrentModel(arm, args.current_config)
+        current_model = CurrentModel(arm, args.current_config, args.actuator_config if args.advanced_plant else None)
+        force_estimate = None
+        force_history = ForceHistory()
+        fixture_mode = args.fixture_mode
+        assist_modes = ("free", "axis", "surface", "rotation")
+        motion_limit = ""
+        f_key_held = False
         haptics = CurrentHaptics(args.current_config, args.haptic_gain)
         haptics_on = not args.no_haptics
         current_sample = current_model.sample(perf_counter(), plant.actual)
@@ -166,8 +187,55 @@ def run(args):
             if recording is not None:
                 recording.append({"type": kind, "time_s": perf_counter() - started, **value})
 
+        def fixture_geometry():
+            _, tip, orientation, _ = arm.forward(q)
+            normal = np.array([1., 0., 0.])
+            if observation is not None and observation.normal is not None and (
+                0. <= perf_counter() - observation.captured_at <= MAX_OBSERVATION_AGE and not task
+            ):
+                normal = observation.normal.copy()
+                if normal @ (observation.target - tip) < 0.:
+                    normal *= -1.
+                distance = max(0., float(normal @ (observation.target - tip)))
+            elif task:
+                if task.held:
+                    tip += orientation @ task.nominal_tip
+                distance = max(0., task.fixture.panel_x - tip[0])
+            elif abs(tip[1] - BOARD_Y) < .22 and BOARD_Z - .22 < tip[2] < BOARD_Z + .10:
+                distance = max(0., BOARD_X - tip[0])
+            else:
+                distance = .10
+            return normal, distance
+
+        def control_delta(delta, elapsed):
+            if not args.advanced_control:
+                return delta
+            normal, distance = fixture_geometry()
+            return assist_delta(delta, normal, "axis" if insertion_mode else fixture_mode,
+                                distance, force_estimate if plant.sensing else None, elapsed,
+                                target_force=args.target_force_n)
+
         def move(goal, jog_period=None, record_joint=True, clipped=None):
-            nonlocal q, observation_after, observation
+            nonlocal q, observation_after, observation, motion_limit
+            motion_limit = ""
+            if current_model.electrical is not None:
+                active = abs(goal - q) > 1e-7
+                if active.any():
+                    capacity = min(current_model.electrical.state.capacity[active])
+                    if capacity < .999:
+                        goal = q + capacity * (goal - q)
+                        motion_limit = "Actuator derating"
+            predicted_stop = False
+            if args.advanced_control and plant.sensing:
+                candidate = plant.preview(goal)
+                delta = candidate - plant.actual
+                if np.linalg.norm(delta) > 1e-10:
+                    safe = predictive_goal(arm, plant.actual, candidate, task)
+                    fraction = np.clip((safe - plant.actual) @ delta / (delta @ delta), 0., 1.)
+                    if fraction < .999:
+                        goal = q + fraction * (goal - q)
+                        motion_limit = "Predictive collision limit"
+                        predicted_stop = fraction < 1e-6
             if recording is not None and record_joint:
                 record("joint", q=goal.tolist())
             previous_flank = plant.flank(q) if plant.half_gap else 0
@@ -179,15 +247,18 @@ def run(args):
                 task.update(actual_point, actual_attitude)
             if plant.half_gap and plant.flank(q) != previous_flank:
                 observation_after, observation = perf_counter(), None
-            return blocked
+            return blocked or predicted_stop
 
         def jog_key(translation, roll, period=None):
             nonlocal target, key_motion
             key_motion = None
             translation, roll = insertion_input(translation, roll, insertion_mode)
+            translation = control_delta(translation, .07 if period is None else period)
             if not translation.any() and not roll:
                 return "Insertion mode holds lateral position and roll"
             _, current, orientation, jacobian = arm.forward(q)
+            if args.advanced_control:
+                translation, roll = seated_roll_input(task, current, orientation, translation, roll)
             target, desired = task.jog_goal(current, orientation, translation, roll)
             goal, limited = guarded_key_goal(arm, q, current, orientation, jacobian, target, desired, period)
             if goal is None:
@@ -249,6 +320,19 @@ def run(args):
             goal[index] = arm.zero[index] + (2 * fraction - 1) * limit
             return move(arm.bound(goal))
 
+        def advanced_status():
+            if not (args.advanced_control or args.advanced_plant):
+                return ""
+            pieces = []
+            if args.advanced_control:
+                pieces.append(f"F:{fixture_mode}")
+                pieces.append("-- N" if force_estimate is None or force_estimate.confidence < .20 else f"{np.linalg.norm(force_estimate.wrench[:3]):.1f} N")
+            if current_model.electrical is not None:
+                electrical = current_model.electrical.state
+                pieces.append(f"{electrical.bus_v:.1f} V")
+                pieces.append(f"{max(electrical.motor_c.max(), electrical.driver_c.max()):.0f} C")
+            return "  ".join(pieces)
+
         def draw(fine=False, capture=False):
             with catch_warnings():
                 simplefilter("ignore", UserWarning)  # Euler readout at gimbal lock.
@@ -278,10 +362,11 @@ def run(args):
                 lock_tag_cue(task.extracted, key_camera_sample, perf_counter(), observation_after)
                 if stream else "Lock tags off (use --vision)" if not args.vision else "Lock tag tracking unavailable")
             view.draw_panel(arm.display_angles(q), point, rpy, key_mode if task else MODES[mode],
-                            step, status,
+                            step, motion_limit or status,
                             gamepad_status, clutch, assist, label, upright_move is not None,
                             button.presses, shoulder_readout, cue, current_sample,
-                            haptics_on, haptic_level, gamepad.rumble_supported if gamepad else None)
+                            haptics_on, haptic_level, gamepad.rumble_supported if gamepad else None,
+                            advanced_status())
             if packet is not None:
                 paired = capture_pose.ready(perf_counter(), camera_at, packet) if capture_pose else packet
                 if paired is not None:
@@ -326,7 +411,8 @@ def run(args):
             if channel and sensor_now >= next_sensor:
                 next_sensor = sensor_now + tick_period
                 sensor_samples += 1
-                dropped = args.ma600_drop_every and sensor_samples % args.ma600_drop_every == 0
+                dropped = ((args.ma600_drop_every and sensor_samples % args.ma600_drop_every == 0)
+                           or sensor_rng.random() < args.ma600_drop_prob)
                 previous_q, healthy = q, plant.sensing
                 q = plant.refresh(sensor_now, received=not dropped)
                 changed = not np.array_equal(q, previous_q)
@@ -376,12 +462,16 @@ def run(args):
                     return
                 if task and event.type == pg.KEYUP:
                     key_buttons.discard(event.key)
+                if event.type == pg.KEYUP and event.key == pg.K_f:
+                    f_key_held = False
                 if event.type == pg.KEYUP and event.key == pg.K_h:
                     h_key_held = False
                 if event.type == pg.KEYUP and event.key == pg.K_g:
                     grip_key_held = False
                 if event.type == pg.WINDOWFOCUSLOST:
-                    grip_key_held = pad_retract = h_key_held = False
+                    grip_key_held = pad_retract = h_key_held = f_key_held = False
+                    if input_link:
+                        input_link.clear()
                     if gamepad:
                         gamepad.stop_rumble()
                     key_buttons.clear()
@@ -442,7 +532,11 @@ def run(args):
                     blocked = slider(dragging, event.pos[0])
                     changed, target, status = True, None, "Contact limit" if blocked else "Joint control"
                 elif event.type == pg.KEYDOWN and pg.key.get_focused():
-                    if event.key == pg.K_h and not h_key_held:
+                    if event.key == pg.K_f and args.advanced_control and not f_key_held:
+                        f_key_held = True
+                        fixture_mode = assist_modes[(assist_modes.index(fixture_mode) + 1) % len(assist_modes)]
+                        motion_limit = ""
+                    elif event.key == pg.K_h and not h_key_held:
                         h_key_held = True
                         haptics_on = not haptics_on
                         if gamepad and not haptics_on:
@@ -501,16 +595,19 @@ def run(args):
                         scale = CLUTCH_SCALE if clutch else 1.
                         target = point.copy()
                         desired = attitude if mode else None
-                        if mode == 2:
+                        if mode == 2 or args.advanced_control and fixture_mode == "rotation":
+                            if args.advanced_control and fixture_mode in ("axis", "rotation"):
+                                normal, _ = fixture_geometry()
+                                delta = normal * (delta @ normal)
                             rotation = Rotation.from_rotvec(delta * np.deg2rad(0.25 if fine else 2) * scale)
                             desired = rotation.as_matrix() @ attitude
                         else:
-                            target += delta * (0.001 if fine else 0.005) * scale
+                            target += control_delta(delta * (0.001 if fine else 0.005) * scale, .07)
                         guarded = stop_at_panel(point, target)
                         contact = guarded is not target
                         clipped = target - guarded if contact else None
                         target = guarded
-                        locked = (3, 5) if mode == 0 else ()
+                        locked = (3, 5) if mode == 0 and fixture_mode != "rotation" else ()
                         if assist and mode != 2:
                             nudged = stop_at_panel(
                                 point, blend_jog(point, target, observation, .07 * scale, perf_counter()))
@@ -518,7 +615,7 @@ def run(args):
                             nudged = target
                         settings = dict(locked=locked, position_tol=.000005, angle_tol=np.deg2rad(.005))
                         limited = False
-                        if mode == 0:
+                        if mode == 0 and not (args.advanced_control and fixture_mode == "rotation"):
                             solution, assisted, limited = solve_forearm_jog(
                                 arm, q, point, target, nudged, .07 * scale)
                         else:
@@ -567,6 +664,12 @@ def run(args):
                 if toggle:
                     clutch = not clutch
                     redraw = True
+                if input_link:
+                    if (gamepad and (not focused or not gamepad.armed)) or (ros and not gamepad and command is None):
+                        input_link.clear()
+                        command = None
+                    else:
+                        command = input_link.exchange(command, now)
                 if channel and not plant.allow_jog(command is not None):
                     next_status = "Release jog to resume" if plant.sensing else "MA600 feedback stale"
                     command = None
@@ -587,8 +690,19 @@ def run(args):
                         links, point, attitude, _ = arm.forward(q)
                         redraw = True
                         continue
+                    if args.advanced_control and fixture_mode == "rotation":
+                        normal, _ = fixture_geometry()
+                        _, current, orientation, jacobian = arm.forward(q)
+                        desired = Rotation.from_rotvec(normal * forearm_roll * np.deg2rad(60.) * dt).as_matrix() @ orientation
+                        goal, _ = guarded_key_goal(arm, q, current, orientation, jacobian, current, desired, dt)
+                        if goal is not None:
+                            status = "Rotation contact" if move(goal, dt) else "Rotation fixture"
+                        links, point, attitude, _ = arm.forward(q)
+                        redraw = True
+                        continue
                     pivot = arm.offsets[0, :2]
                     manual = cylindrical_jog(point, pivot, jog, dt)
+                    manual = point + control_delta(manual - point, dt)
                     target = stop_at_panel(point, manual)
                     contact = target is not manual
                     start = q.copy()
@@ -664,14 +778,32 @@ def run(args):
                 redraw |= tuple(np.round(old_level, 1)) != tuple(np.round(haptic_level, 1))
                 if gamepad:
                     redraw |= old_supported != gamepad.rumble_supported
+                if args.advanced_control:
+                    force_history.add(current_sample)
+                    paired = (force_history.match(channel.last[0], sample_now)
+                              if channel and plant.sensing else current_sample)
+                    force_estimate = estimate_force(arm.kinematics(q)[-1], paired,
+                                                    args.current_config, sample_now)
+                    if current_model.electrical is not None and min(current_model.electrical.state.capacity) < .65:
+                        force_estimate = None
+                    redraw = True
+                if transmission is not None and current_sample is not None:
+                    torque = current_sample.iq * args.current_config.kt * args.current_config.sign
+                    plant.update_transmission_load(torque)
+                    if task:
+                        task.update(*arm.forward(plant.actual)[1:3])
+                    # Refresh a coherent actual pose for ROS after elastic settling.
+                    actual_links, actual_point = arm.forward(plant.actual)[:2]
+                    redraw = True
                 if ros and current_sample is not None:
-                    ros.send_currents(current_sample)
+                    electrical = current_model.electrical.state if current_model.electrical else None
+                    ros.send_currents(current_sample, electrical, current_model.torque_feedforward, force_estimate)
             if ros and now >= next_state:
                 if feedback:
                     if plant.sensing:
                         ros.send_state(q, links, button.presses, sample_at=channel.last[0])
                 else:
-                    ros.send_state(plant.actual if plant.half_gap else q, actual_links, button.presses)
+                    ros.send_state(plant.actual if plant.half_gap or transmission else q, actual_links, button.presses)
                 next_state = now + 1. / 30
             if stream and not stream.alive():
                 stream.close()
@@ -720,8 +852,20 @@ def main():
     parser.add_argument("--current-config", type=Path, help="JSON overrides for the six-joint current model")
     parser.add_argument("--haptic-gain", type=float, default=1., help="current-feedback vibration gain")
     parser.add_argument("--no-haptics", action="store_true", help="disable PS4 vibration")
+    parser.add_argument("--advanced", action="store_true", help="enable advanced controls and actuator physics")
+    parser.add_argument("--advanced-control", action="store_true", help="enable jerk, force, and predictive collision assist")
+    parser.add_argument("--advanced-plant", action="store_true", help="simulate electrical, thermal and transmission dynamics")
+    parser.add_argument("--actuator-config", type=Path, help="JSON actuator physics parameters")
+    parser.add_argument("--fixture-mode", choices=("free", "axis", "surface", "rotation"), default="free")
+    parser.add_argument("--target-force-n", type=float, default=0., help="optional surface-following pressure in N")
+    parser.add_argument("--input-delay-ms", type=float, default=0.)
+    parser.add_argument("--input-loss", type=float, default=0.)
+    parser.add_argument("--input-predict-ms", type=float, default=0.)
+    parser.add_argument("--ma600-noise-deg", type=float, default=0.)
+    parser.add_argument("--ma600-drop-prob", type=float, default=0.)
+    parser.add_argument("--uncertainty-trials", type=int, default=200)
     parser.add_argument("--ros", action="store_true", help="enable ROS 2 jog, camera, and joint state interfaces")
-    parser.add_argument("--joint-feedback", choices=("motor", "ma600"), default="motor",
+    parser.add_argument("--joint-feedback", choices=("motor", "ma600"),
                         help="use the motor estimate or simulated MA600 output encoders for FK and IK")
     parser.add_argument("--ma600-bits", type=int, choices=range(12, 16), default=DEFAULT_MA600_BITS,
                         help="idealized MA600 effective resolution, 13 bits by default")
@@ -746,6 +890,7 @@ def main():
     parser.add_argument("--no-panel-fallback", action="store_true",
                         help="require the selected practice button tag itself to remain visible")
     key_modes = parser.add_mutually_exclusive_group()
+    key_modes.add_argument("--uncertainty-benchmark", type=Path, metavar="JSON")
     key_modes.add_argument("--key-task", action="store_true", help="train a virtual two-lock key transfer")
     key_modes.add_argument("--key-benchmark", action="store_true", help="check transfer and key-task failures")
     key_modes.add_argument("--key-camera-benchmark", action="store_true", help="measure rendered tag tracking")
@@ -786,8 +931,21 @@ def main():
     args = parser.parse_args()
     try:
         args.current_config = CurrentConfig.load(args.current_config)
+        args.actuator_config = ActuatorConfig.load(args.actuator_config)
     except (OSError, ValueError, TypeError) as exc:
         parser.error(f"invalid current config: {exc}")
+    args.advanced_control |= args.advanced or args.fixture_mode != "free" or args.target_force_n > 0.
+    args.advanced_plant |= args.advanced
+    args.joint_feedback = args.joint_feedback or ("ma600" if args.advanced_plant or args.ma600_noise_deg or args.ma600_drop_prob else "motor")
+    if not np.isfinite([args.input_delay_ms, args.input_loss, args.input_predict_ms, args.ma600_noise_deg,
+                        args.ma600_drop_prob, args.target_force_n]).all() or not (
+        0 <= args.input_delay_ms <= 500 and 0 <= args.input_loss <= 1 and 0 <= args.input_predict_ms <= 40
+        and 0 <= args.ma600_noise_deg <= 2 and 0 <= args.ma600_drop_prob <= 1 and 1 <= args.uncertainty_trials <= 5000
+        and 0 <= args.target_force_n <= 20.
+    ):
+        parser.error("Invalid input, encoder or force settings")
+    if args.key_record and args.advanced_plant:
+        parser.error("key recording requires the kinematic plant")
     if not np.isfinite(args.haptic_gain) or not 0. <= args.haptic_gain <= 3.:
         parser.error("haptic gain must be between 0 and 3")
     if not np.isfinite((args.key_clock_deg, args.key_turn_deg, args.key_depth_mm,
@@ -815,7 +973,7 @@ def main():
                             or args.shoulder_backlash_deg or args.ros):
         parser.error("key recording currently requires --key-task with default motor feedback and no ROS")
     if args.shoulder_backlash_deg is None:
-        args.shoulder_backlash_deg = .55 if args.backlash_benchmark or args.reversal_benchmark else 0.
+        args.shoulder_backlash_deg = .55 if args.backlash_benchmark or args.reversal_benchmark or args.advanced_plant else 0.
     if not np.isfinite(args.ma600_delay_ms) or not 0. <= args.ma600_delay_ms <= 1000.:
         parser.error("MA600 feedback delay must be between 0 and 1000 ms")
     if not np.isfinite((*args.ma600_zero_error_deg, *args.ma600_zero_correction_deg)).all():

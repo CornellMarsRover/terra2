@@ -10,9 +10,11 @@ FEEDBACK_MAX_AGE = .10
 
 
 class MA600Feedback:
-    def __init__(self, bits=DEFAULT_MA600_BITS, zero_error=None, zero_correction=None):
+    def __init__(self, bits=DEFAULT_MA600_BITS, zero_error=None, zero_correction=None, noise_rad=0., seed=596):
         if not 12 <= bits <= 15:
             raise ValueError("MA600 effective angle resolution must be 12 to 15 bits")
+        self.noise_rad = noise_rad
+        self.rng = np.random.default_rng(seed)
         self.counts_per_turn = 1 << bits
         self.radians_per_count = TURN / self.counts_per_turn
         # The simulator starts with the joint turn references established at CAD zero.
@@ -22,7 +24,8 @@ class MA600Feedback:
 
     def counts(self, output_angles):
         """Quantize the six output shafts to absolute counts within one turn."""
-        turns = np.remainder(output_angles + self.zero_error, TURN)
+        noise = self.rng.normal(0., self.noise_rad, 6) if self.noise_rad else 0.
+        turns = np.remainder(output_angles + self.zero_error + noise, TURN)
         return np.rint(turns / self.radians_per_count).astype(int) % self.counts_per_turn
 
     def sample(self, output_angles):

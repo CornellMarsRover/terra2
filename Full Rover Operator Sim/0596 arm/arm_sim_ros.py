@@ -8,7 +8,7 @@ import numpy as np
 import rclpy
 from builtin_interfaces.msg import Duration, Time
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
-from geometry_msgs.msg import TransformStamped, TwistStamped
+from geometry_msgs.msg import TransformStamped, TwistStamped, WrenchStamped
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from scipy.spatial.transform import Rotation
@@ -37,6 +37,7 @@ class RosBridge(Node):
         self.clutch = None
         self.state = self.create_publisher(JointState, "joint_states", 5)
         self.currents = self.create_publisher(DiagnosticArray, "motor_currents", qos_profile_sensor_data)
+        self.wrench = self.create_publisher(WrenchStamped, "estimated_external_wrench", qos_profile_sensor_data)
         self.presses = self.create_publisher(UInt32, "practice_button/press_count", 5)
         self.image = self.create_publisher(Image, "camera/image_raw", qos_profile_sensor_data)
         self.info = self.create_publisher(CameraInfo, "camera/camera_info", qos_profile_sensor_data)
@@ -120,7 +121,7 @@ class RosBridge(Node):
                               inverse @ child[:3, :3], stamp))
         self.tf.sendTransform(transforms)
 
-    def send_currents(self, sample):
+    def send_currents(self, sample, electrical=None, feedforward=None, force=None):
         message = DiagnosticArray()
         message.header.stamp = self.stamp(sample.stamp)
         message.header.frame_id = self.prefix + self.links[0]
@@ -133,8 +134,22 @@ class RosBridge(Node):
             status.values = [KeyValue(key=key, value=str(float(value))) for key, value in
                              (("iq_a", sample.iq[i]), ("id_a", sample.id[i]),
                               ("expected_iq_a", sample.expected_iq[i]), ("residual_iq_a", sample.residual[i]))]
+            if electrical is not None:
+                values = (("bus_v", electrical.bus_v), ("bus_a", electrical.bus_a),
+                          ("motor_c", electrical.motor_c[i]), ("driver_c", electrical.driver_c[i]),
+                          ("capacity", electrical.capacity[i]), ("feedforward_nm", feedforward[i]))
+                status.values.extend(KeyValue(key=key, value=str(float(value))) for key, value in values)
+            if force is not None:
+                status.values.append(KeyValue(key="wrench_confidence", value=str(force.confidence)))
             message.status.append(status)
         self.currents.publish(message)
+        if force is not None:
+            wrench = WrenchStamped()
+            wrench.header.stamp = self.stamp(force.stamp)
+            wrench.header.frame_id = message.header.frame_id
+            wrench.wrench.force.x, wrench.wrench.force.y, wrench.wrench.force.z = map(float, force.wrench[:3])
+            wrench.wrench.torque.x, wrench.wrench.torque.y, wrench.wrench.torque.z = map(float, force.wrench[3:])
+            self.wrench.publish(wrench)
 
     def send_image(self, packet, publish_transform=True):
         captured, pixels, lens, camera = packet

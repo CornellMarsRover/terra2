@@ -59,6 +59,7 @@ class Visual:
     link: int
     path: Path
     transform: np.ndarray
+    color: tuple[float, float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -104,7 +105,9 @@ class Arm0596:
                 transform = origin(visual)
                 transform[:3, :3] *= vector(mesh, "scale", "1 1 1")
                 package_path = mesh.get("filename").removeprefix("package://")
-                self.visuals.append(Visual(index, urdf.parents[2] / package_path, transform))
+                rgba = visual.find("material/color")
+                color = None if rgba is None else tuple(map(float, rgba.attrib["rgba"].split()[:3]))
+                self.visuals.append(Visual(index, urdf.parents[2] / package_path, transform, color))
 
         # Simulation shoulder zero is the most vertical shoulder-to-elbow line.
         # Remove the component parallel to the hinge before measuring the angle.

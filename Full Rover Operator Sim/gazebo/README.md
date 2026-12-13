@@ -35,7 +35,7 @@ bash "Full Rover Operator Sim/gazebo/smoke_spawn.sh"
 bash "Full Rover Operator Sim/gazebo/run_controls.sh" --test
 ```
 
-The static test verifies the 22 visual meshes, 14 movable joints and the
+The static test verifies the 23 visual meshes, 14 movable joints and the
 Gazebo clock. The second test drives forward and sideways, verifies measured
 arm FK and an IK nudge, and checks that driving stops after input times out.
 It also checks that all four wheels reverse without turning, and that opposing

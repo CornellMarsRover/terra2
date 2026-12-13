@@ -176,7 +176,11 @@ def compose(output: Path, dynamic=False) -> None:
         add_control_systems(model)
     visual_count = sum(visual.find("geometry/mesh") is not None
                        for visual in model.findall(".//visual"))
-    if visual_count != 22 or len(model.findall("./joint")) != 14:
+    # gz sdf may rewrite the URDF visual name; the mesh and parent must survive.
+    gripper = any(Path(uri).name == "arm_arm_0610_gripper.stl" for uri in
+                  (mesh.text for mesh in model.findall(
+                      "./link[@name='wrist_flange']/visual/geometry/mesh/uri")))
+    if visual_count != 23 or not gripper or len(model.findall("./joint")) != 14:
         raise RuntimeError("Gazebo conversion lost rover meshes or movable joints")
     final = output / "terra_rover.sdf"
     ET.indent(sdf)

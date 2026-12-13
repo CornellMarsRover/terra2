@@ -36,7 +36,8 @@ FEED_HZ = 15
 
 
 class View:
-    def __init__(self, model, skeleton=False, camera=None, camera_link=4, show_camera=True, key_task=None, camera_size=FEED_RECT[2:]):
+    def __init__(self, model, skeleton=False, camera=None, camera_link=4, show_camera=True,
+                 key_task=None, camera_size=FEED_RECT[2:], *, gripper_camera_occlusion=False):
         pg.init()
         pg.display.set_mode((WIDTH, HEIGHT), pg.OPENGL | pg.DOUBLEBUF)
         pg.display.set_caption("Terra | 0596 Arm")
@@ -52,10 +53,12 @@ class View:
         self.key_task = key_task
         self.camera_link = camera_link
         self.show_camera = show_camera
+        self.gripper_camera_occlusion = gripper_camera_occlusion
         self.yaw_center = model.offsets[0, :2]
         caption = pg.Surface((FEED_RECT[2], 24))
         caption.fill((23, 30, 36))
-        caption.blit(self.font.render("Arm camera   ·   C to hide", True, (225, 235, 234)), (8, 2))
+        camera_label = "Arm camera · CAD occlusion" if gripper_camera_occlusion else "Arm camera · Practice view"
+        caption.blit(self.font.render(camera_label + " · C hides", True, (225, 235, 234)), (8, 2))
         self.feed_caption = self.make_texture(caption)
         gl.glEnable(gl.GL_NORMALIZE)
         gl.glEnable(gl.GL_COLOR_MATERIAL)
@@ -262,6 +265,9 @@ class View:
             for visual, buffer, count, center, radius in self.meshes:
                 pose = links[visual.link] @ visual.transform
                 if camera is not None:
+                    # Keep existing vision exercises on their original camera model.
+                    if not self.gripper_camera_occlusion and visual.path.name == "arm_0610_gripper.stl":
+                        continue
                     lens, forward = camera
                     world_center = pose[:3, :3] @ center + pose[:3, 3]
                     world_radius = radius * np.linalg.norm(visual.transform[:3, :3], axis=0).max()
@@ -269,7 +275,8 @@ class View:
                         continue
                 gl.glPushMatrix()
                 gl.glMultMatrixf(np.ascontiguousarray(pose.T, dtype=np.float32))
-                gl.glColor3f(*(0.50, 0.58, 0.62) if visual.link in (0, 3, 6) else (0.74, 0.28, 0.19))
+                default_color = (0.50, 0.58, 0.62) if visual.link in (0, 3, 6) else (0.74, 0.28, 0.19)
+                gl.glColor3f(*(visual.color or default_color))
                 gl.glBindBuffer(gl.GL_ARRAY_BUFFER, buffer)
                 gl.glVertexPointer(3, gl.GL_FLOAT, 24, c_void_p(0))
                 gl.glNormalPointer(gl.GL_FLOAT, 24, c_void_p(12))

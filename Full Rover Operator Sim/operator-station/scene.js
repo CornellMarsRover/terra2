@@ -90,7 +90,11 @@ function makeArm(root,lite){
       if(!file){pending.push(Promise.reject(Error('Missing STL '+name)));continue;}
       if(!loaded.has(file))loaded.set(file,loader.loadAsync(file));
       pending.push(loaded.get(file).then(g=>{
-        const m=new T.Mesh(g,link.getAttribute('name')==='wrist_flange'?brass:core);
+        const color=visual.querySelector('material > color');
+        const material=color
+          ? new T.MeshStandardMaterial({color:new T.Color().setRGB(...xyz(color,'rgba').slice(0,3)),roughness:.62})
+          : link.getAttribute('name')==='wrist_flange'?brass:core;
+        const m=new T.Mesh(g,material);
         const o=visual.querySelector('origin');
         m.position.set(...xyz(o,'xyz')); m.quaternion.copy(rot(xyz(o,'rpy')));
         m.scale.set(...xyz(model,'scale','1 1 1'));group.add(m);

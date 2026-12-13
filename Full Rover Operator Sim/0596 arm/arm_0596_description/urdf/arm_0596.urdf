@@ -44,6 +44,15 @@
     </visual>
   </link>
   <link name="wrist_flange">
+    <!-- ARM-0610 uses the installed ARM-0617 pose, baked into the flange frame. -->
+    <visual name="arm_0610_gripper">
+      <geometry>
+        <mesh filename="package://arm_0596_description/meshes/arm_0610_gripper.stl" />
+      </geometry>
+      <material name="arm_0610_blue">
+        <color rgba="0.14 0.31 0.72 1" />
+      </material>
+    </visual>
     <visual>
       <geometry>
         <mesh filename="package://arm_0596_description/meshes/wrist_flange.stl" />

@@ -89,7 +89,8 @@ def run(args):
     camera_size = (args.key_camera_width, args.key_camera_width * 3 // 4) if task else FEED_RECT[2:]
     recording = [] if args.key_record else None
     view = View(arm, args.skeleton, camera=camera, camera_link=arm.links.index(args.camera_link),
-                show_camera=not args.no_wrist_camera, key_task=task, camera_size=camera_size)
+                show_camera=not args.no_wrist_camera, key_task=task, camera_size=camera_size,
+                gripper_camera_occlusion=args.gripper_camera_occlusion)
     stream = ros = gamepad = None
     stop_requested = False
     signal_handlers = {}
@@ -978,6 +979,8 @@ def main():
                         metavar="DEGREES", help="vertical field of view of the simulated camera")
     parser.add_argument("--no-arm-camera", "--no-wrist-camera", dest="no_wrist_camera",
                         action="store_true", help="hide the camera feed at startup")
+    parser.add_argument("--gripper-camera-occlusion", action="store_true",
+                        help="show the installed CAD gripper in the arm camera, including blocked targets")
     parser.add_argument("--render-benchmark", type=int, metavar="FRAMES")
     parser.add_argument("--screenshot", metavar="PNG")
     args = parser.parse_args()

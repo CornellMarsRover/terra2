@@ -301,6 +301,9 @@ export function buildScene({lite=false}={}){
         const camera=new T.PerspectiveCamera(cameraProfile.vertical_fov_deg,16/9,cameraProfile.near_m,12);
         camera.position.set(...mount.xyz_m);
         camera.quaternion.copy(rot(mount.rpy_deg.map(a=>a*Math.PI/180))).multiply(optical);
+        // Camera 2's sensor is clocked opposite Camera 1 on the twin mount.
+        // Correct only the operator image roll, preserving the optical ray and CAD mount.
+        if(key==='2')camera.rotateZ(Math.PI);
         mounts.add(camera);practiceFeeds.set('Wrist '+key,camera);
       }
       const upperCam=new T.PerspectiveCamera(armCameraProfile.vertical_fov_deg,4/3,.006,12);

@@ -3,7 +3,7 @@
 <body>
 <header><div class="identity"><b>TERRA</b><small>Cornell Mars Rover</small></div>
 <div class="status"><span class="badge" id="sim-label">SIM ONLY</span><span id="gamepad">No gamepad</span><button type="button" id="hold">Pause sim</button></div></header>
-<nav aria-label="Station views"><button type="button" data-view="drive" aria-pressed="true">01 <span>Drive</span></button><button type="button" data-view="arm" aria-pressed="false">02 <span>Arm</span></button><button type="button" data-view="cameras" aria-pressed="false">03 <span>Cameras</span></button></nav>
+<nav aria-label="Station views"><button type="button" data-view="drive" aria-pressed="true">01 <span>Drive</span></button><button type="button" data-view="arm" aria-pressed="false">02 <span>Arm</span></button></nav>
 <main>
 <section class="workspace">
   <div class="intro"><h1 id="heading">Drive station</h1><span id="mode" class="badge">DRIVE INPUT</span></div>
@@ -49,7 +49,6 @@
   <section class="contact-panel" aria-label="Simulated contact feedback"><div class="contact-heading"><h3>Contact feedback</h3><label><input type="checkbox" id="rumble-enabled" checked> Rumble</label></div>
   <dl><div><dt>Pad load</dt><dd id="contact-force">—</dd></div><div><dt>Estimated current</dt><dd id="contact-current">—</dd></div></dl>
   <p class="note" id="contact-status" role="status">Requires the Gazebo contact profile.</p></section></section>
-  <section id="camera-card" hidden><h2>Feed monitor</h2><p class="note">These six views are rendered from the scene. Mounts and optics are placeholders; no real camera is connected.</p></section>
   <section class="guide"><details><summary>Control reference</summary><p><kbd>L1</kbd> Toggles Drive / Arm. Center the sticks after switching.</p><p><kbd>LEFT</kbd> Translate rover or move tool in X/Y.</p><p><kbd>RIGHT</kbd> Steer in Drive. Wrist roll and gripper in Arm.</p><p><kbd>D-PAD</kbd> Height and forearm roll in Arm.</p><p>Keyboard: WASD translates the rover, Q/E rotates it. In Arm, use the controls above.</p></details></section>
 </aside>
 </main><script type="module" src="./main.js"></script></body></html>

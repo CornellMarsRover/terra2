@@ -119,26 +119,25 @@ function pickView(next){
   $('.contact-panel').hidden=practice;
   $('#practice-source').setAttribute('aria-pressed',String(practiceMode));
   $('#live-source').setAttribute('aria-pressed',String(!practiceMode));
-  $('#heading').textContent={drive:'Drive station',arm:'Arm station',cameras:'Camera wall'}[next];
-  if(next!=='cameras'){
-    const detailed=next==='arm';
-    $('#twin-title').textContent=practice?'Rock pickup':detailed?'Arm bench':'Rover twin';
-    $('#twin-spec').textContent=detailed?'0596 ARM · FULL CAD':'LOW-POLY ARM · DRV-0706 CHASSIS';
-    twin.setAttribute('aria-label',detailed?'Detailed 3D rover arm in its base frame':'Interactive 3D rover twin');
-    sceneStatus.textContent=detailed?'Loading full arm CAD…':'Loading rover…';
-    (detailed?scene.loadArm():scene.ready).then(()=>{
-      if(view===next)sceneStatus.textContent=inPractice()?'Three practice rocks · simplified grasp physics':detailed?'Full arm CAD loaded':'DRV-0706 rover and low-poly arm loaded';
-    }).catch(err=>{
-      if(view===next)sceneStatus.textContent='Mesh load failed: '+err.message;
-    });
-  }
-  $$('#drive-card,#arm-card,#camera-card').forEach(e=>e.hidden=e.id!==next+'-card');
-  $('#twin').hidden=next==='cameras';$('#feed-panel').hidden=next==='arm'||(lite&&next==='drive');
+  const detailed=next==='arm';
+  $('#heading').textContent=detailed?'Arm station':'Drive station';
+  $('#twin-title').textContent=practice?'Rock pickup':detailed?'Arm bench':'Rover twin';
+  $('#twin-spec').textContent=detailed?'0596 ARM · FULL CAD':'LOW-POLY ARM · DRV-0706 CHASSIS';
+  twin.setAttribute('aria-label',detailed?'Detailed 3D rover arm in its base frame':'Interactive 3D rover twin');
+  sceneStatus.textContent=detailed?'Loading full arm CAD…':'Loading rover…';
+  (detailed?scene.loadArm():scene.ready).then(()=>{
+    if(view===next)sceneStatus.textContent=inPractice()?'Three practice rocks · simplified grasp physics':detailed?'Full arm CAD loaded':'DRV-0706 rover and low-poly arm loaded';
+  }).catch(err=>{
+    if(view===next)sceneStatus.textContent='Mesh load failed: '+err.message;
+  });
+
+  $$('#drive-card,#arm-card').forEach(e=>e.hidden=e.id!==next+'-card');
+  $('#feed-panel').hidden=detailed||lite;
   $$('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===next));
 }
 $$('[data-view]').forEach(b=>b.onclick=()=>{
   const next=b.dataset.view;
-  if(next!=='cameras'){controller.setMode(next);mode=next;clear();}
+  controller.setMode(next);mode=next;clear();
   pickView(next);
 });
 pickView(view);
@@ -269,7 +268,7 @@ function update(t){
   const fresh=Boolean(ros&&ros.fresh(t));
   const active=!resettingPosition&&!editingSetup()&&!paused&&!document.hidden&&document.hasFocus()&&(inPractice()||!ros||fresh);
   const result=controller.update(pad,active);
-  if(mode!==result.mode){mode=result.mode;if(view!=='cameras')pickView(mode);}
+  if(mode!==result.mode){mode=result.mode;pickView(mode);}
   rumble.update(t,pad,state.contact,active&&fresh&&!inPractice()&&!result.locked&&mode==='arm'&&view==='arm'&&rumbleEnabled.checked);
   let out=result.out;
   if(active&&!pad&&keys.size&&mode==='drive'){
@@ -331,11 +330,11 @@ function update(t){
     if(inPractice()){
       update.practiceCamera=((update.practiceCamera??-1)+1)%practiceEntries.length;
       preview.set(...practiceEntries[update.practiceCamera]);
-    }else if(view==='cameras'||(view==='drive'&&!lite)){
+    }else if(view==='drive'&&!lite){
       update.camera=((update.camera??-1)+1)%feedEntries.length;
       preview.set(...feedEntries[update.camera]);
     }
-    scene.draw(inPractice()?localArm:state,view==='cameras'?null:twin,preview,view,rosCameras,paused?0:elapsed);
+    scene.draw(inPractice()?localArm:state,twin,preview,view,rosCameras,paused?0:elapsed);
     if(ros&&rosCameras&&!inPractice())ros.capture(t,scene.capture);
   }
   requestAnimationFrame(update);

@@ -134,13 +134,15 @@ canvas { display: block; width: 100%; background: #202a30; }
 #twin-canvas:active { cursor: grabbing; }
 #feed-panel, #practice-feeds { margin-top: 13px; }
 #practice-feeds h2 { margin-bottom: 7px; }
-main[data-practice="true"] #twin-canvas { height:clamp(250px,42vh,520px); }
-#practice-images { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+main[data-practice="true"] .workspace { display:flex; flex-direction:column; }
+main[data-practice="true"] .intro { order:-2; }
+main[data-practice="true"] #practice-feeds { order:-1; margin:0 0 13px; }
+main[data-practice="true"] #twin-canvas { height:clamp(240px,39vh,450px); }
+#practice-images { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
 #practice-images canvas { aspect-ratio:16/9; }
 #practice-images .arm-camera-preview { object-fit:contain; }
 .practice-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
-@media(max-width:670px){#practice-images { grid-template-columns:repeat(2,minmax(0,1fr)); }}
-main[data-view=cameras] #feed-panel { margin-top: 0; }
+@media(max-width:490px){#practice-images { grid-template-columns:minmax(0,1fr); }}
 #feed-panel h2 { margin-bottom: 7px; }
 #feeds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .feed small { flex: 0 0 auto; }

@@ -278,12 +278,36 @@ export function buildScene({lite=false}={}){
     practiceStage.add(m);
     return m;
   });
+  const rockVertex=rockGeo.getAttribute('position');
+  const supportVertices=practiceMeshes.map(m=>Array.from({length:rockVertex.count},(_,i)=>
+    new T.Vector3().fromBufferAttribute(rockVertex,i).multiply(m.scale)));
+  const supportDirection=new T.Vector3(), supportOrientation=new T.Quaternion();
+  function rockSupport(rock,axis){
+    const i=practice.rocks.indexOf(rock);
+    const orientation=rock.quaternion?supportOrientation.fromArray(rock.quaternion):supportOrientation.copy(practiceMeshes[i].quaternion);
+    supportDirection.fromArray(axis).applyQuaternion(orientation.invert());
+    let lo=0,hi=0;
+    for(const vertex of supportVertices[i]){
+      const distance=vertex.dot(supportDirection);
+      lo=Math.min(lo,distance);hi=Math.max(hi,distance);
+    }
+    return [-lo,hi];
+  }
+  function practiceJawSlides(grip){
+    const halfGap=.00394+.04*grip;
+    const stops=practice.jawStops?.();
+    return [0,1].map(i=>T.MathUtils.clamp(.04394-Math.max(halfGap,stops?.[i]??0),0,.04));
+  }
   const practiceFeeds=new Map();
   const headHinge=V(...gripperGeometry.head_pivot_wrist_m);
   const headAxis=V(...gripperGeometry.head_axis_wrist).normalize();
   const jawAxis=V(...gripperGeometry.axes_flange.map(row=>row[1])).normalize();
   const approachAxis=V(...gripperGeometry.axes_flange.map(row=>row[0])).normalize();
   const padCenter=V(...gripperGeometry.origin_m).addScaledVector(approachAxis,.07104);
+  const practicePadFaces=[gripperGeometry.left,gripperGeometry.right].map(part=>{
+    const [[front,bottom],[back,top]]=part.pad_face_bounds_xz_m;
+    return {min:[front-.07104,-top],max:[back-.07104,-bottom],thickness:.008};
+  });
   const optical=new T.Quaternion().setFromRotationMatrix(
     new T.Matrix4().makeBasis(V(0,-1,0),V(0,0,1),V(-1,0,0)));
   let detail=null;
@@ -389,11 +413,14 @@ export function buildScene({lite=false}={}){
       center.x-=PRACTICE_ARM_BASE_X; // The rock exercise keeps its arm-relative coordinates.
       const opening=Math.max(0,.08788-state.jaw_slide_m[0]-state.jaw_slide_m[1]);
       practice.step({center:center.toArray(),axis:jawAxis.clone().applyQuaternion(q).applyQuaternion(transform).toArray(),
-        approach:approachAxis.clone().applyQuaternion(q).applyQuaternion(transform).toArray(),openingM:opening,dt});
-      const held=practice.rocks.find(r=>r.held);
-      const inward=held?Math.min(state.jaw_slide_m[0],(.08788-2*held.radius)/2):state.jaw_slide_m[0];
-      detail.model.fixedGripper.visible=!detail.drawGripper({...state,jaw_slide_m:[inward,inward]});
-      practice.rocks.forEach(({position:[x,y,z]},i)=>practiceMeshes[i].position.set(x+PRACTICE_ARM_BASE_X,y,z));
+        approach:approachAxis.clone().applyQuaternion(q).applyQuaternion(transform).toArray(),
+        openingM:opening,support:rockSupport,padFaces:practicePadFaces,dt});
+      const grip=T.MathUtils.clamp((opening-.00788)/.08,0,1);
+      detail.model.fixedGripper.visible=!detail.drawGripper({...state,jaw_slide_m:practiceJawSlides(grip)});
+      practice.rocks.forEach(({position:[x,y,z],quaternion},i)=>{
+        practiceMeshes[i].position.set(x+PRACTICE_ARM_BASE_X,y,z);
+        if(quaternion)practiceMeshes[i].quaternion.fromArray(quaternion);
+      });
     }else detail.model.fixedGripper.visible=!detail.drawGripper(state);
     // Widen the framing on narrow displays without moving the arm's base frame.
     const o=isPractice?practiceOrbit:armOrbit, target=isPractice?practiceCenter:armCenter;
@@ -414,7 +441,7 @@ export function buildScene({lite=false}={}){
     practiceTcp:angle=>padCenter.clone().sub(headHinge).applyAxisAngle(headAxis,angle).add(headHinge),
     resetRocks:()=>practice.reset(),
     heldRock:()=>practice.rocks.findIndex(rock=>rock.held),
-    minimumGripForHeldRock:()=>Math.max(0,(2*(practice.rocks.find(r=>r.held)?.radius??0)-.00788)/.08),
+    practiceJawSlides,
     capture(canvas,index){renderCanvas(canvas,feedCameras[index],[640,480]);},
     orbit(dx,dy,view){
       const o=orbitView(view);

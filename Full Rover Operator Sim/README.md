@@ -24,6 +24,9 @@ practice view. **Reset rocks** restores the three starting positions.
 
 The practice wrist starts half-turned. In practice, the CAD gripper body and
 jaws stop at the floor during jogging, wrist/head movement, and jaw motion.
-The browser models jaw alignment, a held rock, and gravity after release.
+Loose rocks can be nudged by either jaw pad. A rock is held when both pads
+reach it during closure. Each jaw stops at the rendered rock surface; the
+rock follows the wrist and falls after release. This uses the gripping faces,
+not full gripper mesh contact.
 The practice base is stationary. This mode never sends arm motion to Gazebo and
 does not estimate contact force. Select **Gazebo arm** for the live arm controls.

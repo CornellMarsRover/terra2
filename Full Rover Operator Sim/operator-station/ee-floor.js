@@ -23,21 +23,23 @@ const minAlong=(vertices,a)=>{
 };
 
 // Same rigid transformations as the rendered flange, tilted head, and sliding jaws.
-export function lowestEndEffector(chain,motion) {
+export function lowestEndEffector(chain,motion,jawSlides=null) {
   const {point,orientation}=fk(chain,motion.slice(0,6));
   const wristUp=up.clone().applyQuaternion(orientation.invert());
   const headUp=wristUp.clone().applyAxisAngle(headAxis,-motion[6]);
   const pivotCorrection=hinge.dot(wristUp)-hinge.dot(headUp);
-  const slide=.04*(1-motion[7])*headUp.dot(jawAxis);
+  const inward=.04*(1-motion[7]);
+  const [left,right]=jawSlides?jawSlides(motion[7]):[inward,inward];
+  const slide=headUp.dot(jawAxis);
   return point.z+Math.min(minAlong(hull.base,wristUp),pivotCorrection+Math.min(
-    minAlong(hull.head,headUp),minAlong(hull.left,headUp)+slide,minAlong(hull.right,headUp)-slide));
+    minAlong(hull.head,headUp),minAlong(hull.left,headUp)+left*slide,minAlong(hull.right,headUp)-right*slide));
 }
 
-export function clipAtFloor(chain,from,to) {
+export function clipAtFloor(chain,from,to,jawSlides=null) {
   const delta=to.map((n,i)=>n-from[i]);
   const count=Math.max(1,Math.ceil(Math.max(...delta.map(Math.abs))/.05));
   const at=t=>from.map((x,i)=>x+delta[i]*t);
-  const legal=v=>lowestEndEffector(chain,v)>=PRACTICE_FLOOR_Z+margin;
+  const legal=v=>lowestEndEffector(chain,v,jawSlides)>=PRACTICE_FLOOR_Z+margin;
   for(let i=1;i<=count;i++){
     const next=at(i/count);
     if(legal(next))continue;

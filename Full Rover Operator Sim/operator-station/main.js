@@ -166,13 +166,11 @@ scene.chain.forEach((joint,i)=>{
 });
 function movePractice(q=localArm.q,head=localArm.head_rad,grip=gripActual){
   const changedPose=q.some((value,i)=>value!==localArm.q[i])||head!==localArm.head_rad;
-  const held=scene.heldRock();
-  const heldGrip=held<0?0:scene.minimumGripForHeldRock();
-  const before=[...localArm.q,localArm.head_rad,Math.max(heldGrip,gripActual)];
-  const result=clipAtFloor(scene.chain,before,[...q,head,Math.max(heldGrip,grip)]);
+  const before=[...localArm.q,localArm.head_rad,gripActual];
+  const result=clipAtFloor(scene.chain,before,[...q,head,grip],scene.practiceJawSlides);
   localArm.q=result.motion.slice(0,6);
   localArm.head_rad=result.motion[6];
-  gripActual=grip<heldGrip&&!result.blocked?grip:result.motion[7];
+  gripActual=result.motion[7];
   localArm.jaw_slide_m=[.04*(1-gripActual),.04*(1-gripActual)];
   if(result.blocked)floorLimited=true;
   else if(changedPose)floorLimited=false;

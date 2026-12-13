@@ -24,7 +24,7 @@ test('close misses when outside the two-pad envelope or already closed',() => {
     const missed = start.map((x,i)=>x+offset[i]);
     step(.085,missed); step(.02,missed); step(.02);
     assert.equal(rock.held,false);
-    assert.deepEqual(rock.position,start);
+    assert.ok(rock.position[2]>=start[2]);
   }
 });
 
@@ -56,4 +56,32 @@ test('a grasped rock retains offset in the rotating jaw frame',() => {
   assert.equal(rock.held,true);
   step(.03,[.7,-.2,0],{axis:[0,0,1],approach:[0,1,0]});
   assert.deepEqual(rock.position,[.7,-.19,0]);
+});
+
+test('single pad nudges a loose rock without lifting it into the jaws',()=>{
+  const {rock,start,step}=fixture();
+  const offCenter=[start[0],start[1]+.012,start[2]];
+  step(.085,offCenter);
+  step(.02,offCenter);
+  assert.equal(rock.held,false);
+  assert.ok(rock.position[1]<start[1]-.001);
+  assert.equal(rock.position[2],start[2]);
+});
+
+test('orientated support gives independent visually matched jaw stops and follows rotation',()=>{
+  const {scene,rock,start,step}=fixture();
+  const frame={support:()=>[.015,.020]};
+  const center=[start[0],start[1]-.002,start[2]];
+  step(.085,center,frame);
+  step(.022,center,frame);
+  assert.equal(rock.held,true);
+  assert.ok(Math.abs(scene.jawStops()[0]-.013)<1e-10);
+  assert.ok(Math.abs(scene.jawStops()[1]-.022)<1e-10);
+  assert.ok(Math.abs(scene.graspOpeningM()-.035)<1e-10);
+  const orientation=[...rock.quaternion];
+  step(.022,[.63,-.24,0],{...frame,axis:[0,0,1],approach:[0,1,0]});
+  assert.notDeepEqual(rock.quaternion,orientation);
+  step(.050,[.63,-.24,0],{...frame,axis:[0,0,1],approach:[0,1,0]});
+  assert.equal(scene.jawStops(),null);
+  assert.equal(rock.held,false);
 });

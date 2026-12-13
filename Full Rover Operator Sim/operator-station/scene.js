@@ -5,6 +5,7 @@ import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import urdf from '../0596 arm/arm_0596_description/urdf/arm_0596.urdf?raw';
 import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
 import {moduleNames, roverGeometry} from './controls.js';
+import {makeSuspension} from './suspension-visual.js';
 import gripperGeometry from '../0596 arm/arm_0596_description/meshes/arm_0610_contact/geometry.json';
 import gripperBase from '../0596 arm/arm_0596_description/meshes/arm_0610_contact/arm_0610_base.stl?url';
 import gripperHead from '../0596 arm/arm_0596_description/meshes/arm_0610_contact/arm_0610_head.stl?url';
@@ -38,6 +39,7 @@ function makeBase(rover) {
     return {steer,roll,restZ:corner.steer_xyz[2]};
   });
 
+  const mountSuspension=makeSuspension(rover,wheels,moduleNames,roverGeometry.corners);
   const loader = new OBJLoader();
   const loaded = new Map();
   const materials = new Map();
@@ -50,6 +52,7 @@ function makeBase(rover) {
         materials.set(rgba, new T.MeshStandardMaterial({color: new T.Color(...rgb), roughness: 0.78}));
       }
       const material = materials.get(rgba);
+      if(file === 'meshes/suspension.obj') { mountSuspension(group,material); return; }
       group.traverse(child => { if (child.isMesh) child.material = material; });
       group.position.set(...xyz);
       group.rotation.set(...rpy, 'ZYX');
@@ -307,9 +310,11 @@ export function buildScene({lite=false}={}){
     const samples=state.suspension?.travel_m;
     const travel=Array.isArray(samples)&&samples.length===base.wheels.length&&samples.every(Number.isFinite)
       ?samples:null;
-    base.wheels.forEach(({steer,roll,restZ},i)=>{
+    base.wheels.forEach(({steer,roll,restZ,poseSuspension},i)=>{
       // Gazebo supplies an upward displacement from each CAD ride-height seat.
-      steer.position.z=restZ+(travel?.[i]??0);
+      const bump=travel?.[i]??0;
+      steer.position.z=restZ+bump;
+      poseSuspension(bump);
       steer.rotation.z=state.wheels[i].angle;
       roll.rotation.y=state.wheels[i].roll??0;
     });

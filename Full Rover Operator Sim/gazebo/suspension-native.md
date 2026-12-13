@@ -18,7 +18,10 @@ cannot predict sand sinkage or tire slip on deformable soil.
 
 This reduced-order model preserves CAD wheel centers and real contact forces;
 it does not reproduce camber change, toe/scrub, or the full rotating suspension
-mesh over travel. Housing collision moves with each carrier. The diagonal
+mesh over travel. In Chrome, the CAD control arms pivot, the upright follows the
+measured wheel travel, and the displayed shock rod and spring use eye length
+from the same workbench curve. These visuals do not change the force model.
+Housing collision moves with each carrier. The diagonal
 collision pieces remain at their measured exported positions.
 
 Set up Gazebo Harmonic via the ROS 2 Jazzy environment before composing.

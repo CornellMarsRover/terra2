@@ -263,3 +263,72 @@ TERRA_GZ_DOMAIN=180 TERRA_GZ_PORT=4184 TERRA_GZ_TERRAIN=mdrs \
 The Dell smoke test on the adaptive mesh measured 0.924 m forward, 35 degrees
 of pivot, and a stationary finish, with 25.52 FPS and 0.847 real-time factor.
 The view is the native simulated front camera, not a browser-rendered proxy.
+
+## Experimental CAD gripper contact
+
+The default simulated rover does not change. This standalone trial adds two
+prismatic jaw links with collision pads fitted to the ARM-0610 STEP export.
+Use a fresh directory and a separate Gazebo partition:
+
+```sh
+export GZ_PARTITION=terra-gripper-trial
+work=$(mktemp -d)
+python3 compose_model.py "$work" --dynamic --gripper-profile gripper_contact_trial.example.json
+gz sdf --check "$work/terra_rover.sdf"
+gz sim -s -r empty.sdf
+```
+
+In another terminal, set `GZ_PARTITION` to the same private value, source ROS
+2 Jazzy, and spawn `"$work/terra_rover.sdf"` with `ros_gz_sim create`. Then
+publish a local Gazebo target, in metres **per jaw**:
+
+```sh
+gz topic -t /terra_gz/gripper/travel_m -m gz.msgs.Double -p 'data: 0.02'
+```
+
+The ARM-0617 export shows an 87.88 mm gap between the rubbing faces. Inventor
+lists a 45.72 mm range for the active slider. The other slider is suppressed
+in that CAD pose; the trial sends matching inward travel targets on opposite
+axes. That is not proof of rigid mechanical coupling under load. End stops
+are further bounded by pad contact, not an assumed servo-angle conversion.
+The head rotates over its CAD range from -90 to 0 degrees. The drill stays at the exported position. The trial profile
+does not represent measured grip force, friction, approach speed, mass,
+backlash, or compliance. Never use it to command hardware.
+
+For an automated friction-sensitive grasp/lift/release test with a 40 mm
+simulated specimen, install optional `mujoco==3.3.7` in a separate Python
+environment and run:
+
+```sh
+python3 '../0596 arm/arm_0610_contact_trial.py' --pad-friction .5 --actuator-force 12
+```
+
+Neither trial predicts the real payload rating. Measure the per-jaw travel,
+the loaded force, and the slip threshold before using it that way.
+
+### ARM-0617 camera pair
+
+```bash
+TERRA_GZ_GRIPPER_CAMERAS=both bash run_controls.sh --gui
+```
+
+Use `1` or `2` to render a single feed. Each stream publishes
+`/terra_gz/gripper/camera_N/image_raw` and `camera_info` through ROS 2.
+Gazebo uses the same zero-angle CAD mounts and nominal 66° × 41° optics as the
+standalone simulator. The mounted geometry can block those views. By default
+these cameras are off, so the native driving path does not pay to render them.
+Use `TERRA_GZ_GRIPPER_WIDTH=640` for 640 × 360 instead of 320 × 180.
+The surfaces and occlusion are simulated; lens, exposure, crop and image
+rotation still require reference footage from the installed cameras.
+
+To also start the experimental contact model, set
+`TERRA_GZ_GRIPPER_PROFILE="$PWD/gripper_contact_trial.example.json"` before
+launch. The cameras then follow the articulated head. Command per-jaw inward
+travel in metres on `/terra_gz/gripper/travel_m` or head tilt in radians on
+`/terra_gz/gripper/head_rad` in the isolated simulation ROS domain.
+
+With the contact profile enabled, the operator station's gripper input
+(the right stick vertical axis or gripper nudge buttons) moves the jaws.
+The displayed open percentage is measured from both simulated jaw joints.
+The ROS head command is separate from the six arm joints. Camera images
+are also available in a ROS image viewer, for example `rqt_image_view`.

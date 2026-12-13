@@ -18,6 +18,7 @@ from std_srvs.srv import SetBool, Trigger
 from tf2_ros import TransformBroadcaster
 from visualization_msgs.msg import Marker, MarkerArray
 
+from arm_sim_camera import pinhole_matrix
 from arm_sim_current import JOINTS, MOTORS
 from arm_sim_jog_input import JogInput
 from arm_sim_model import JOG_AZIMUTH_SPEED, JOG_LINEAR_SPEED
@@ -28,7 +29,7 @@ class RosBridge(Node):
         super().__init__("desktop", namespace="arm0596_sim")
         self.width, self.height = width, height
         self.tag_size = tag_size
-        self.focal = height / (2 * math.tan(math.radians(camera.fov) / 2))
+        self.camera_k = pinhole_matrix(width, height, camera.fov, camera.horizontal_fov)
         self.links = arm.links
         self.prefix = self.declare_parameter("frame_prefix", "arm0596_sim/").value
         self.jog_input = JogInput()
@@ -175,10 +176,11 @@ class RosBridge(Node):
         info.header = message.header
         info.width, info.height = self.width, self.height
         info.distortion_model, info.d = "plumb_bob", [0.] * 5
-        f, cx, cy = self.focal, (self.width - 1) / 2, (self.height - 1) / 2
-        info.k = [f, 0., cx, 0., f, cy, 0., 0., 1.]
+        fx, cx = self.camera_k[0, 0], self.camera_k[0, 2]
+        fy, cy = self.camera_k[1, 1], self.camera_k[1, 2]
+        info.k = [fx, 0., cx, 0., fy, cy, 0., 0., 1.]
         info.r = [1., 0., 0., 0., 1., 0., 0., 0., 1.]
-        info.p = [f, 0., cx, 0., 0., f, cy, 0., 0., 0., 1., 0.]
+        info.p = [fx, 0., cx, 0., 0., fy, cy, 0., 0., 0., 1., 0.]
         right, down, forward = -camera[:, 1], -camera[:, 2], camera[:, 0]
         if publish_transform:
             self.tf.sendTransform(self.transform(self.links[0], "camera_optical", lens,

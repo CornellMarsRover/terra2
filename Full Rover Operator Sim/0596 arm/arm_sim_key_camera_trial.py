@@ -14,7 +14,7 @@ from arm_sim_vision import TagDetector, tag_in_base
 
 def run(arm, view, task):
     width, height = view.camera_size
-    detector = TagDetector(width, height, view.camera.fov, .01)
+    detector = TagDetector(width, height, view.camera.fov, .01, view.camera.horizontal_fov)
     truth = {identifier: center + [-.0002, 0., 0.]
              for destination in (False, True) for identifier, center in lock_markers(task.fixture, destination)}
     poses = [
@@ -35,7 +35,11 @@ def run(arm, view, task):
             raise RuntimeError("Camera benchmark pose out of reach")
         links, point, attitude, _ = arm.forward(q)
         task.update(point, attitude)
-        packet = view.draw_scene(links, point, attitude, None, capture=True)
+        # One request per pose: draw_scene continuously submits frames and may
+        # return an earlier pose's pending image when moving to the next target.
+        lens, frame = view.camera.pose(links[view.camera_link])
+        view.draw_feed(links, point, lens, frame)
+        packet = view.capture_camera(perf_counter(), lens, frame, None)
         deadline = perf_counter() + 2.
         while packet is None and perf_counter() < deadline:
             pg.event.pump()

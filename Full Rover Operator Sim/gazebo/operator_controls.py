@@ -17,6 +17,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64
 
+from arm_0610_sdf import ContactProfile
 from compose_model import ARM_JOINTS, COMMANDS, STEER_JOINTS, WHEEL_JOINTS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "operator-station" / "ros_sim"))
@@ -25,7 +26,7 @@ from model import Sim, RADII
 
 
 class Controls(Node):
-    def __init__(self, gateway, pilot=False):
+    def __init__(self, gateway, pilot=False, gripper_profile=None):
         super().__init__("terra_gazebo_controls")
         self.gateway = gateway
         self.sim = Sim()  # target generation; never authoritative for position or velocity
@@ -37,6 +38,10 @@ class Controls(Node):
         self.last_mode = None
         self.command_pub = {j: self.create_publisher(Float64, f"/terra_gz/cmd/{j}", 5)
                            for j in COMMANDS}
+        self.gripper_profile = gripper_profile
+        self.gripper_last_jog = -1e9
+        self.gripper_cmd = (self.create_publisher(Float64, "/terra_gz/gripper/travel_m", 5)
+                            if gripper_profile else None)
         self.create_subscription(JointState, "/terra_gz/joints", self.read_joints,
                                  qos_profile_sensor_data)
         self.create_subscription(Odometry, "/terra_gz/odom", self.read_odom,
@@ -94,11 +99,26 @@ class Controls(Node):
                 self.sim.q[i] = min(self.sim.hi[i], max(self.sim.lo[i], self.joints[j]))
         self.was_ready = True
         self.last_mode = mode
+        # Start the first jog from measured jaw travel, including after ROS commands.
+        grip_feedback = None
+        if self.gripper_profile is not None:
+            left = self.joints.get("arm_0610_left_slide", math.nan)
+            right = self.joints.get("arm_0610_right_slide", math.nan)
+            if math.isfinite(left) and math.isfinite(right):
+                lo, hi = self.gripper_profile.min_jaw_m, self.gripper_profile.max_jaw_m
+                grip_feedback = max(0., min(1., (hi - (left + right) / 2) / (hi - lo)))
+                if now - self.gripper_last_jog > .2:
+                    self.sim.grip = grip_feedback
+        old_grip = self.sim.grip
         for event in events:
             self.sim.event(event)
         for m, j in zip(self.sim.modules, STEER_JOINTS, strict=True):
             m["angle"] = self.joints[j]
         self.sim.tick(raw, mode, dt)
+        if grip_feedback is not None and self.sim.grip != old_grip:
+            # Open/close in arm mode, or use explicit arm nudge events.
+            self.gripper_last_jog = now
+            self.gripper_cmd.publish(Float64(data=lo + (hi - lo) * (1. - self.sim.grip)))
         feedback = []
         for m, steer, roll, radius in zip(
                 self.sim.modules, STEER_JOINTS, WHEEL_JOINTS, RADII, strict=True):
@@ -122,7 +142,7 @@ class Controls(Node):
             "heading": math.atan2(2*(o.w*o.z + o.x*o.y), 1-2*(o.y*o.y+o.z*o.z)),
             "q": [self.joints[j] for j in ARM_JOINTS],
             "wheels": feedback, "twist": [twist.linear.x, twist.linear.y, twist.angular.z],
-            "grip": self.sim.grip, "limited": bool(self.sim.limited),
+            "grip": self.sim.grip if grip_feedback is None else grip_feedback, "limited": bool(self.sim.limited),
             "cameras": False, "backend": "gazebo",
         }
         with self.gateway.lock:
@@ -133,6 +153,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=4174)
     parser.add_argument("--pilot", action="store_true")
+    parser.add_argument("--gripper-profile", type=Path)
     args = parser.parse_args()
     if args.pilot and os.environ.get("ROS_DOMAIN_ID") != "181":
         raise SystemExit("Native pilot requires isolated ROS domain 181.")
@@ -144,7 +165,8 @@ def main():
         server = make_server(gateway, args.port)
         Thread(target=server.serve_forever, daemon=True).start()
     rclpy.init()
-    node = Controls(gateway, pilot=args.pilot)
+    profile = ContactProfile.read(args.gripper_profile) if args.gripper_profile else None
+    node = Controls(gateway, pilot=args.pilot, gripper_profile=profile)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):

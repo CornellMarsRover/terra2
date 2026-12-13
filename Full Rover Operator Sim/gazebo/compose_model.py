@@ -99,7 +99,7 @@ def render_stl(src, out):
         mesh.write(struct.pack("<I", count))
 
 
-def compose(output: Path, dynamic=False) -> None:
+def compose(output: Path, dynamic=False, gripper_profile: Path | None = None) -> None:
     if any(output.iterdir()):
         raise ValueError("Use an empty output directory")
     base = ET.parse(BASE / "rover_base.urdf").getroot()
@@ -182,15 +182,24 @@ def compose(output: Path, dynamic=False) -> None:
                       "./link[@name='wrist_flange']/visual/geometry/mesh/uri")))
     if visual_count != 23 or not gripper or len(model.findall("./joint")) != 14:
         raise RuntimeError("Gazebo conversion lost rover meshes or movable joints")
+    if gripper_profile is not None:
+        from arm_0610_sdf import ContactProfile, install_gripper
+
+        install_gripper(model, output, ARM / "meshes" / "arm_0610_contact",
+                        ContactProfile.read(gripper_profile), dynamic)
+        visual_count += 3  # Replaces one fixed visual with four split ones.
+    joints = len(model.findall("./joint"))
     final = output / "terra_rover.sdf"
     ET.indent(sdf)
     ET.ElementTree(sdf).write(final, encoding="utf-8", xml_declaration=True)
-    print(f"{final}: {visual_count} CAD visuals, 14 movable joints declared")
+    print(f"{final}: {visual_count} CAD visuals, {joints} movable joints declared")
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("output", type=Path)
     cli.add_argument("--dynamic", action="store_true")
+    cli.add_argument("--gripper-profile", type=Path,
+                     help="opt-in uncalibrated ARM-0610 jaw-contact trial")
     args = cli.parse_args()
-    compose(args.output.resolve(strict=True), args.dynamic)
+    compose(args.output.resolve(strict=True), args.dynamic, args.gripper_profile)

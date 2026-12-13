@@ -9,17 +9,15 @@ import cv2
 import numpy as np
 from arm_sim_assist import BUTTON_LABEL, MAX_OBSERVATION_AGE, Observation
 from arm_sim_yolo import ObjectDetector
-from arm_sim_camera import MARKERS
+from arm_sim_camera import MARKERS, pinhole_matrix
 
 
 WINDOW = "Terra | Arm Camera Tag Tracking"
 
 
 class TagDetector:
-    def __init__(self, width, height, vertical_fov, tag_size):
-        focal = height / (2 * np.tan(np.deg2rad(vertical_fov) / 2))
-        self.intrinsics = np.array([[focal, 0, (width - 1) / 2],
-                                    [0, focal, (height - 1) / 2], [0, 0, 1]])
+    def __init__(self, width, height, vertical_fov, tag_size, horizontal_fov=None):
+        self.intrinsics = pinhole_matrix(width, height, vertical_fov, horizontal_fov)
         aruco = cv2.aruco
         parameters = (aruco.DetectorParameters() if hasattr(aruco, "ArucoDetector")
                       else aruco.DetectorParameters_create())
@@ -119,8 +117,8 @@ def publish_latest(queue, value):
 
 
 def display_stream(frames, targets, poses, stop, width, height, vertical_fov, tag_size, weights,
-                   panel_fallback, landmarks=None):
-    detector = TagDetector(width, height, vertical_fov, tag_size)
+                   panel_fallback, landmarks=None, horizontal_fov=None):
+    detector = TagDetector(width, height, vertical_fov, tag_size, horizontal_fov)
     objects = ObjectDetector(weights)
     cv2.setNumThreads(1)
     cv2.namedWindow(WINDOW, cv2.WINDOW_AUTOSIZE)
@@ -189,10 +187,10 @@ def display_stream(frames, targets, poses, stop, width, height, vertical_fov, ta
                     # Suppress an older box if the moving camera no longer matches its image.
                     if (now - stamp <= MAX_OBSERVATION_AGE and np.linalg.norm(origin - estimated_lens) < .02
                             and np.trace(frame.T @ estimated_frame) > 1 + 2*np.cos(np.deg2rad(3))):
-                        focal = detector.intrinsics[0, 0]
+                        fx, fy = detector.intrinsics[0, 0], detector.intrinsics[1, 1]
                         for label, box, _ in boxes:
                             u, v = (box[:2] + box[2:]) / 2 - detector.intrinsics[:2, 2]
-                            bearing = frame @ np.array([1., -u / focal, -v / focal])
+                            bearing = frame @ np.array([1., -u / fx, -v / fy])
                             bearing /= np.linalg.norm(bearing)
                             visible.append(Target(label, box, Observation(stamp, label, origin,
                                                                         bearing, bearing_only=True)))
@@ -250,7 +248,7 @@ def display_stream(frames, targets, poses, stop, width, height, vertical_fov, ta
 
 
 class VisionStream:
-    def __init__(self, width, height, vertical_fov, tag_size, weights=None, publish_poses=False, panel_fallback=True, publish_landmarks=False):
+    def __init__(self, width, height, vertical_fov, tag_size, weights=None, publish_poses=False, panel_fallback=True, publish_landmarks=False, *, horizontal_fov=None):
         context = mp.get_context("spawn")
         self.frames = context.Queue(maxsize=1)
         self.targets = context.Queue(maxsize=1)
@@ -259,7 +257,7 @@ class VisionStream:
         self.stop = context.Event()
         self.process = context.Process(
             target=display_stream, args=(self.frames, self.targets, self.poses, self.stop, width, height,
-                                         vertical_fov, tag_size, weights, panel_fallback, self.landmarks),
+                                         vertical_fov, tag_size, weights, panel_fallback, self.landmarks, horizontal_fov),
             daemon=True,
         )
         self.process.start()

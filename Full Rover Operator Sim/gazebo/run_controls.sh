@@ -37,7 +37,11 @@ if [[ "${1:-}" == "--front-camera-benchmark" ]]; then
     python3 -c 'import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",4184)); s.close()'
     unset ROS_DISCOVERY_SERVER
 fi
-python3 "$here/compose_model.py" "$work" --dynamic
+gripper_profile=()
+if [[ -n "${TERRA_GZ_GRIPPER_PROFILE:-}" ]]; then
+    gripper_profile=(--gripper-profile "$TERRA_GZ_GRIPPER_PROFILE")
+fi
+python3 "$here/compose_model.py" "$work" --dynamic "${gripper_profile[@]}"
 
 world=empty.sdf
 render_opts=()
@@ -65,6 +69,18 @@ if $camera_bench || $pilot; then
         esac
     fi
 fi
+gripper_cameras=()
+case "${TERRA_GZ_GRIPPER_CAMERAS:-}" in
+    '') ;;
+    1|2) gripper_cameras=("$TERRA_GZ_GRIPPER_CAMERAS") ;;
+    both) gripper_cameras=(1 2) ;;
+    *) echo 'TERRA_GZ_GRIPPER_CAMERAS must be 1, 2 or both'; exit 2 ;;
+esac
+if (( ${#gripper_cameras[@]} )); then
+    if [[ "$world" == empty.sdf ]]; then world="$work/terra_gripper_world.sdf"; fi
+    python3 "$here/gripper_cameras.py" "$work/terra_rover.sdf" "$world"         "$TERRA_GZ_GRIPPER_CAMERAS" --width "${TERRA_GZ_GRIPPER_WIDTH:-320}"
+    render_opts=(--headless-rendering)
+fi
 gz sdf --check "$work/terra_rover.sdf"
 setsid "${server_env[@]}" gz sim -s -r -v 3 "${render_opts[@]}" "$world" >"$work/gazebo.log" 2>&1 &
 jobs+=($!)
@@ -87,6 +103,15 @@ bridges=('/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock'
 for joint in "${names[@]}"; do
     bridges+=("/terra_gz/cmd/$joint@std_msgs/msg/Float64]gz.msgs.Double")
 done
+for index in "${gripper_cameras[@]}"; do
+    prefix="/terra_gz/gripper/camera_$index"
+    bridges+=("$prefix/image_raw@sensor_msgs/msg/Image[gz.msgs.Image"
+              "$prefix/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo")
+done
+if (( ${#gripper_profile[@]} )); then
+    bridges+=('/terra_gz/gripper/travel_m@std_msgs/msg/Float64]gz.msgs.Double'
+              '/terra_gz/gripper/head_rad@std_msgs/msg/Float64]gz.msgs.Double')
+fi
 if [[ -n "${TERRA_GZ_CAPTURE:-}" ]]; then
     bridges+=('/terra_gz/preview@sensor_msgs/msg/Image[gz.msgs.Image')
 fi
@@ -106,14 +131,14 @@ fi
 if $pilot; then
     # A manually opened spectator needs the same partition, not a new simulation.
     printf 'Optional spectator: export GZ_PARTITION=%s\n' "$GZ_PARTITION"
-    setsid python3 "$here/operator_controls.py" --pilot &
+    setsid python3 "$here/operator_controls.py" --pilot "${gripper_profile[@]}" &
     jobs+=($!)
     setsid python3 "$here/native_camera_pilot.py" &
     jobs+=($!)
     wait -n "${jobs[@]}"
     exit $?
 fi
-setsid python3 "$here/operator_controls.py" --port "${TERRA_GZ_PORT:-4174}" &
+setsid python3 "$here/operator_controls.py" --port "${TERRA_GZ_PORT:-4174}" "${gripper_profile[@]}" &
 jobs+=($!)
 echo "Gazebo operator station at http://127.0.0.1:${TERRA_GZ_PORT:-4174}/?ros=1"
 if $camera_bench; then

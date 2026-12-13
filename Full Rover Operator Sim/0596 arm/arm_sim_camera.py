@@ -1,5 +1,8 @@
 """CAD-mounted arm camera pose and fixed targets for the standalone sim."""
 
+import json
+from pathlib import Path
+
 import numpy as np
 from scipy.spatial.transform import Rotation
 
@@ -10,6 +13,35 @@ DEFAULT_CAMERA_LINK = "upper_arm_link"
 DEFAULT_CAMERA_XYZ = (0.07849, 0.05596, -0.00808)
 DEFAULT_CAMERA_RPY = (-20.54, -12.56, -4.54)
 DEFAULT_CAMERA_FOV = 66.
+# ARM-0617 / ARM-0610 Camera_module_3_std_model_simple :1 and :2.
+# Use the lens dome centreline at its front surface as the CAD optical origin.
+# Local camera +X looks out of the lens and +Z points away from the ribbon socket.
+_GRIPPER_CAMERA_PROFILE = json.loads((
+    Path(__file__).resolve().parent / "arm_0596_description" / "urdf" / "gripper_cameras.json"
+).read_text(encoding="utf-8"))
+GRIPPER_CAMERA_LINK = _GRIPPER_CAMERA_PROFILE["parent_link"]
+GRIPPER_CAMERA_HFOV = _GRIPPER_CAMERA_PROFILE["horizontal_fov_deg"]
+GRIPPER_CAMERA_VFOV = _GRIPPER_CAMERA_PROFILE["vertical_fov_deg"]
+GRIPPER_CAMERA_NEAR_M = _GRIPPER_CAMERA_PROFILE["near_m"]
+GRIPPER_CAMERAS = {int(k): (pose["xyz_m"], pose["rpy_deg"])
+                   for k, pose in _GRIPPER_CAMERA_PROFILE["mounts"].items()}
+
+
+def pinhole_matrix(width, height, vertical_fov, horizontal_fov=None):
+    """Share the exact rendered projection with OpenCV and ROS CameraInfo."""
+    fy = height / (2 * np.tan(np.deg2rad(vertical_fov) / 2))
+    fx = fy if horizontal_fov is None else width / (2 * np.tan(np.deg2rad(horizontal_fov) / 2))
+    return np.array([[fx, 0., (width - 1) / 2], [0., fy, (height - 1) / 2], [0., 0., 1.]])
+
+
+def fit_feed(rect, image_size):
+    """Fit a camera image to the inset without stretching its optical aspect."""
+    x, y, width, height = rect
+    image_width, image_height = image_size
+    scale = min(width / image_width, height / image_height)
+    w, h = round(image_width * scale), round(image_height * scale)
+    return x + (width - w) // 2, y + (height - h) // 2, w, h
+
 # OpenCV DICT_4X4_50 markers, including their one-cell black border.
 # Keep the rendered pattern independent of OpenCV so the viewer has no CV dependency.
 MARKERS = (
@@ -51,10 +83,11 @@ def stop_at_panel(point, target):
 
 class ArmCamera:
     def __init__(self, xyz=DEFAULT_CAMERA_XYZ, rpy_deg=DEFAULT_CAMERA_RPY,
-                 vertical_fov=DEFAULT_CAMERA_FOV):
+                 vertical_fov=DEFAULT_CAMERA_FOV, *, horizontal_fov=None):
         self.xyz = np.asarray(xyz, dtype=float)
         self.rotation = Rotation.from_euler("xyz", rpy_deg, degrees=True).as_matrix()
         self.fov = vertical_fov
+        self.horizontal_fov = horizontal_fov
 
     def pose(self, mount):
         """Return the lens position and a frame with +X forward and +Z up."""

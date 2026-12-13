@@ -467,3 +467,25 @@ To build the ROS description package from the Terra root:
 source /opt/ros/jazzy/setup.bash
 colcon build --base-paths 'Full Rover Operator Sim/0596 arm/arm_0596_description' --packages-select arm_0596_description
 ```
+
+### ARM-0617 gripper cameras
+
+```bash
+python arm_sim.py --gripper-camera 1
+python arm_sim.py --gripper-camera 2 --key-task
+```
+
+Each command selects one installed Camera Module 3 from the CAD, in occurrence
+order. The cameras move with the wrist flange and include occlusion from the
+gripper and arm. The standard lens uses a nominal 41° vertical field of view
+and 66° horizontal field of view with a 16:9 feed. Add `--gripper-camera-width 320` to reduce rendering load.
+In ROS mode the selected camera uses the existing camera topics, intrinsics
+for the selected image size, and the optical TF at capture. Use separate ROS
+namespaces if running more than one simulator instance.
+
+These are the CAD lens positions with the
+[Raspberry Pi nominal optics](https://www.raspberrypi.com/documentation/accessories/camera.html),
+not calibrated cameras. The physical sensor's lens distortion, entrance
+pupil, stream crop, software rotation, autofocus, exposure, and timing still
+need recorded calibration. The original forearm and virtual close-up modes
+remain for practice and regression tests.

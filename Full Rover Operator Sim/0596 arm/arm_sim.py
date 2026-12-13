@@ -29,6 +29,7 @@ from arm_sim_ma600 import DEFAULT_MA600_BITS, MA600Channel, MA600Feedback
 from arm_sim_camera import (
     DEFAULT_CAMERA_FOV, DEFAULT_CAMERA_LINK, DEFAULT_CAMERA_RPY, DEFAULT_CAMERA_XYZ, MARKER_SIZE, ArmCamera,
     BOARD_X, BOARD_Y, BOARD_Z, MARKERS, stop_at_panel,
+    GRIPPER_CAMERAS, GRIPPER_CAMERA_HFOV, GRIPPER_CAMERA_LINK, GRIPPER_CAMERA_NEAR_M, GRIPPER_CAMERA_VFOV,
 )
 
 
@@ -81,16 +82,22 @@ def run(args):
 
     started = perf_counter()
     arm = Arm0596(tcp_xyz=args.tcp, tcp_rpy=np.deg2rad(args.tcp_rpy))
-    camera = ArmCamera(args.camera_xyz, args.camera_rpy, args.camera_vfov)
+    camera = ArmCamera(args.camera_xyz, args.camera_rpy, args.camera_vfov,
+                       horizontal_fov=GRIPPER_CAMERA_HFOV if args.gripper_camera is not None else None)
     if args.vision:
         os.environ.setdefault("SDL_VIDEO_WINDOW_POS", "12,70")
     task = KeyTask(key_fixture(args), grasp_shift=args.key_grasp_error_mm / 1000.,
                    blocked=args.key_blocked) if args.key_task or args.key_camera_benchmark else None
     camera_size = (args.key_camera_width, args.key_camera_width * 3 // 4) if task else FEED_RECT[2:]
+    if args.gripper_camera is not None:
+        camera_size = (args.gripper_camera_width, args.gripper_camera_width * 9 // 16)
     recording = [] if args.key_record else None
     view = View(arm, args.skeleton, camera=camera, camera_link=arm.links.index(args.camera_link),
                 show_camera=not args.no_wrist_camera, key_task=task, camera_size=camera_size,
-                gripper_camera_occlusion=args.gripper_camera_occlusion)
+                gripper_camera_occlusion=args.gripper_camera_occlusion,
+                camera_label=(f"Gripper camera {args.gripper_camera} · CAD pose"
+                              if args.gripper_camera is not None else None),
+                camera_near=GRIPPER_CAMERA_NEAR_M if args.gripper_camera is not None else .015)
     stream = ros = gamepad = None
     stop_requested = False
     signal_handlers = {}
@@ -114,7 +121,7 @@ def run(args):
             from arm_sim_vision import VisionStream
             stream = VisionStream(*camera_size, camera.fov, .01 if task else MARKER_SIZE, args.yolo_weights,
                                   publish_poses=args.ros or task is not None, panel_fallback=not task and not args.no_panel_fallback,
-                                  publish_landmarks=args.ekf)
+                                  publish_landmarks=args.ekf, horizontal_fov=camera.horizontal_fov)
         next_frame = next_state = 0.
         if args.ros:
             from rclpy.signals import SignalHandlerOptions
@@ -967,15 +974,19 @@ def main():
     parser.add_argument("--key-blocked", action="store_true", help="block the destination short of seating")
     parser.add_argument("--vision", action="store_true", help="open the pixel-based ArUco tracking window")
     parser.add_argument("--yolo-weights", type=Path, help="local YOLO detection checkpoint (.pt or .onnx)")
-    parser.add_argument("--camera-link", default=DEFAULT_CAMERA_LINK,
+    parser.add_argument("--gripper-camera", choices=tuple(GRIPPER_CAMERAS), type=int,
+                        help="use Camera Module 3 mount 1 or 2 from ARM-0617 CAD")
+    parser.add_argument("--gripper-camera-width", choices=(320, 640), type=int, default=640,
+                        help="width of the native-aspect gripper camera simulation")
+    parser.add_argument("--camera-link",
                         choices=("base_link", "base_yaw_link", "lower_arm_link", "elbow_link",
                                  "upper_arm_link", "wrist_link", "wrist_flange"),
                         help="arm link that carries the camera")
-    parser.add_argument("--camera-xyz", type=float, nargs=3, default=DEFAULT_CAMERA_XYZ,
+    parser.add_argument("--camera-xyz", type=float, nargs=3,
                         metavar=("X", "Y", "Z"), help="camera lens position relative to its link, metres")
-    parser.add_argument("--camera-rpy", type=float, nargs=3, default=DEFAULT_CAMERA_RPY,
+    parser.add_argument("--camera-rpy", type=float, nargs=3,
                         metavar=("ROLL", "PITCH", "YAW"), help="camera orientation relative to its link, degrees")
-    parser.add_argument("--camera-vfov", type=float, default=DEFAULT_CAMERA_FOV,
+    parser.add_argument("--camera-vfov", type=float,
                         metavar="DEGREES", help="vertical field of view of the simulated camera")
     parser.add_argument("--no-arm-camera", "--no-wrist-camera", dest="no_wrist_camera",
                         action="store_true", help="hide the camera feed at startup")
@@ -1022,6 +1033,20 @@ def main():
         parser.error("key stand-off must allow 5 mm before the panel with the injected axial offset")
     if not 15. <= args.key_standoff_mm <= 65.:
         parser.error("key stand-off must be between 15 and 65 mm")
+    if args.gripper_camera is not None:
+        if args.key_closeup or args.skeleton or args.camera_link is not None or args.camera_xyz is not None or args.camera_rpy is not None:
+            parser.error("--gripper-camera requires CAD and cannot be combined with a different camera pose")
+        args.camera_link = GRIPPER_CAMERA_LINK
+        args.camera_xyz, args.camera_rpy = GRIPPER_CAMERAS[args.gripper_camera]
+        if args.camera_vfov is None:
+            args.camera_vfov = GRIPPER_CAMERA_VFOV
+        args.gripper_camera_occlusion = True
+    else:
+        args.camera_link = args.camera_link or DEFAULT_CAMERA_LINK
+        args.camera_xyz = args.camera_xyz or DEFAULT_CAMERA_XYZ
+        args.camera_rpy = args.camera_rpy or DEFAULT_CAMERA_RPY
+        if args.camera_vfov is None:
+            args.camera_vfov = DEFAULT_CAMERA_FOV
     if args.key_closeup:
         if not (args.key_task or args.key_camera_benchmark):
             parser.error("--key-closeup requires --key-task or --key-camera-benchmark")

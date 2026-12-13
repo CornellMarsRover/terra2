@@ -10,7 +10,7 @@ from OpenGL.raw.GL.VERSION.GL_1_0 import glReadPixels as read_pixels
 from OpenGL.GLU import gluLookAt, gluPerspective
 from arm_sim_camera import (
     BOARD_X, BOARD_Y, BOARD_Z, BUTTON_Z, BUTTON_START, BUTTON_TRAVEL, BUTTON_CONTACT_RADIUS,
-    MARKERS, MARKER_SIZE,
+    MARKERS, MARKER_SIZE, fit_feed,
 )
 
 
@@ -37,7 +37,8 @@ FEED_HZ = 15
 
 class View:
     def __init__(self, model, skeleton=False, camera=None, camera_link=4, show_camera=True,
-                 key_task=None, camera_size=FEED_RECT[2:], *, gripper_camera_occlusion=False):
+                 key_task=None, camera_size=FEED_RECT[2:], *, gripper_camera_occlusion=False,
+                 camera_label=None, camera_near=.015):
         pg.init()
         pg.display.set_mode((WIDTH, HEIGHT), pg.OPENGL | pg.DOUBLEBUF)
         pg.display.set_caption("Terra | 0596 Arm")
@@ -50,6 +51,8 @@ class View:
         self.texture = self.make_texture(self.panel)
         self.camera = camera
         self.camera_size = camera_size
+        self.camera_near = camera_near
+        self.feed_rect = fit_feed(FEED_RECT, camera_size)
         self.key_task = key_task
         self.camera_link = camera_link
         self.show_camera = show_camera
@@ -57,7 +60,9 @@ class View:
         self.yaw_center = model.offsets[0, :2]
         caption = pg.Surface((FEED_RECT[2], 24))
         caption.fill((23, 30, 36))
-        camera_label = "Arm camera · CAD occlusion" if gripper_camera_occlusion else "Arm camera · Practice view"
+        if camera_label is None:
+            camera_label = ("Arm camera · CAD occlusion" if gripper_camera_occlusion
+                            else "Arm camera · Practice view")
         caption.blit(self.font.render(camera_label + " · C hides", True, (225, 235, 234)), (8, 2))
         self.feed_caption = self.make_texture(caption)
         gl.glEnable(gl.GL_NORMALIZE)
@@ -169,8 +174,8 @@ class View:
             self.camera_outline(lens, camera_frame)
         self.draw_axes(point, attitude, target)
         if self.feed_rendered and self.show_camera:
-            self.draw_texture(self.feed_texture, FEED_RECT)
-            x, y, width, height = FEED_RECT
+            self.draw_texture(self.feed_texture, self.feed_rect)
+            x, y, width, height = self.feed_rect
             self.draw_texture(self.feed_caption, (x, y + height, width, 24))
         return packet
 
@@ -218,12 +223,17 @@ class View:
         return packet if estimated_camera is None else (*packet, estimated_camera)
 
     @staticmethod
-    def set_view(rect, fov, eye, aim, up):
+    def set_view(rect, fov, eye, aim, up, near=.015, horizontal_fov=None):
         gl.glViewport(*rect)
         gl.glEnable(gl.GL_DEPTH_TEST)
         gl.glMatrixMode(gl.GL_PROJECTION)
         gl.glLoadIdentity()
-        gluPerspective(fov, rect[2] / rect[3], 0.015, 15)
+        if horizontal_fov is None:
+            gluPerspective(fov, rect[2] / rect[3], near, 15)
+        else:
+            right = near * np.tan(np.deg2rad(horizontal_fov) / 2)
+            top = near * np.tan(np.deg2rad(fov) / 2)
+            gl.glFrustum(-right, right, -top, top, near, 15)
         gl.glMatrixMode(gl.GL_MODELVIEW)
         gl.glLoadIdentity()
         gluLookAt(*eye, *aim, *up)
@@ -233,7 +243,8 @@ class View:
         gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, self.feed_fbo)
         try:
             gl.glClear(gl.GL_COLOR_BUFFER_BIT | gl.GL_DEPTH_BUFFER_BIT)
-            self.set_view((0, 0, *self.camera_size), self.camera.fov, lens, lens + forward, up)
+            self.set_view((0, 0, *self.camera_size), self.camera.fov, lens, lens + forward, up,
+                          near=self.camera_near, horizontal_fov=self.camera.horizontal_fov)
             self.draw_world(links, point, (lens, forward))
         finally:
             gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, 0)
@@ -271,7 +282,7 @@ class View:
                     lens, forward = camera
                     world_center = pose[:3, :3] @ center + pose[:3, 3]
                     world_radius = radius * np.linalg.norm(visual.transform[:3, :3], axis=0).max()
-                    if (world_center - lens) @ forward + world_radius < 0.015:
+                    if (world_center - lens) @ forward + world_radius < self.camera_near:
                         continue
                 gl.glPushMatrix()
                 gl.glMultMatrixf(np.ascontiguousarray(pose.T, dtype=np.float32))

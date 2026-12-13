@@ -132,7 +132,13 @@ h3 { font-size: 13px; font-weight: 650; }
 canvas { display: block; width: 100%; background: #202a30; }
 #twin-canvas { height: clamp(320px, 55vh, 640px); touch-action: none; cursor: grab; }
 #twin-canvas:active { cursor: grabbing; }
-#feed-panel { margin-top: 13px; }
+#feed-panel, #practice-feeds { margin-top: 13px; }
+#practice-feeds h2 { margin-bottom: 7px; }
+main[data-practice="true"] #twin-canvas { height:clamp(250px,42vh,520px); }
+#practice-images { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+#practice-images canvas { aspect-ratio:16/9; }
+.practice-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+@media(max-width:670px){#practice-images { grid-template-columns:repeat(2,minmax(0,1fr)); }}
 main[data-view=cameras] #feed-panel { margin-top: 0; }
 #feed-panel h2 { margin-bottom: 7px; }
 #feeds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }

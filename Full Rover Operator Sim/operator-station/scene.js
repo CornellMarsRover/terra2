@@ -2,6 +2,9 @@ import * as T from 'three';
 import mdrs from '../gazebo/terrain/mdrs/practice.json';
 import mdrsPhoto from '../gazebo/terrain/mdrs/ortho.jpg?url';
 import {mdrsGroundMaterial} from './desert-detail.js';
+import {createRockPractice} from './rock-practice.js';
+import {addPracticeRover} from './arm-practice-stage.js';
+import cameraProfile from '../0596 arm/arm_0596_description/urdf/gripper_cameras.json';
 import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import urdf from '../0596 arm/arm_0596_description/urdf/arm_0596.urdf?raw';
 import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
@@ -258,6 +261,29 @@ export function buildScene({lite=false}={}){
   const armOnlyScene=new T.Scene();
   armOnlyScene.background=new T.Color(0x202a30);
   armOnlyScene.add(sun.clone(),new T.HemisphereLight(0xbcdfff,0x716050,2));
+  const practiceGround=-.45;
+  const practice=createRockPractice({groundZ:practiceGround});
+  const practiceStage=new T.Group();
+  addPracticeRover(practiceStage,practiceGround);
+  armOnlyScene.add(practiceStage);
+  const rockGeo=new T.DodecahedronGeometry(1);
+  rockGeo.computeBoundingBox();
+  const extent=rockGeo.boundingBox.max;
+  const practiceMeshes=practice.rocks.map(({radius},i)=>{
+    const m=mesh(rockGeo,[0x8e745a,0xa2907a,0x5d6565][i]);
+    m.scale.set(radius/extent.x,radius*(1-.07*i)/extent.y,radius/extent.z);
+    m.rotation.z=.43+i*.67;
+    practiceStage.add(m);
+    return m;
+  });
+  const practiceFeeds=new Map();
+  const headHinge=V(...gripperGeometry.head_pivot_wrist_m);
+  const headAxis=V(...gripperGeometry.head_axis_wrist).normalize();
+  const jawAxis=V(...gripperGeometry.axes_flange.map(row=>row[1])).normalize();
+  const approachAxis=V(...gripperGeometry.axes_flange.map(row=>row[0])).normalize();
+  const padCenter=V(...gripperGeometry.origin_m).addScaledVector(approachAxis,.07104);
+  const optical=new T.Quaternion().setFromRotationMatrix(
+    new T.Matrix4().makeBasis(V(0,-1,0),V(0,0,1),V(-1,0,0)));
   let detail=null;
   function loadArm(){
     if(!detail){
@@ -266,7 +292,18 @@ export function buildScene({lite=false}={}){
       const root=new T.Group();
       armOnlyScene.add(root);
       const model=makeArm(root,true);
-      detail={model,drawGripper:makeContactGripper(model.tip)};
+      const cameraHinge=new T.Group(), mounts=new T.Group();
+      cameraHinge.position.copy(headHinge);
+      mounts.position.copy(headHinge).negate();
+      cameraHinge.add(mounts);model.tip.add(cameraHinge);
+      for(const [key,mount] of Object.entries(cameraProfile.mounts)){
+        const camera=new T.PerspectiveCamera(cameraProfile.vertical_fov_deg,16/9,cameraProfile.near_m,12);
+        camera.position.set(...mount.xyz_m);
+        camera.quaternion.copy(rot(mount.rpy_deg.map(a=>a*Math.PI/180))).multiply(optical);
+        mounts.add(camera);practiceFeeds.set('Wrist '+key,camera);
+      }
+      practiceFeeds.set('Rover front',camera(practiceStage,'Rover front',[-.14,-.235,.31],[.58,-.015,-.40],65)[1]);
+      detail={model,cameraHinge,drawGripper:makeContactGripper(model.tip)};
     }
     return detail.model.ready;
   }
@@ -287,8 +324,11 @@ export function buildScene({lite=false}={}){
   armCamera.up.set(0,0,1);
   const armCenter=V(.17,0,.44);
   const armOrbit={angle:-1.25,tilt:.29,distance:1.62};
+  const practiceOrbit={angle:-1.08,tilt:.56,distance:1.95};
+  const practiceCenter=V(.23,-.015,-.21);
+  let practiceView=false;
   const driveOrbit={angle:.68,tilt:.36,distance:3.3};
-  function orbitView(view){return view==='arm'?armOrbit:driveOrbit;}
+  function orbitView(view){return view==='arm'?(practiceView?practiceOrbit:armOrbit):driveOrbit;}
   const contexts=new WeakMap();
   const feedCameras=[...feeds.values()];
   function renderCanvas(canvas,camera,size,world=scene){
@@ -326,20 +366,42 @@ export function buildScene({lite=false}={}){
     poseFingers(fingers,state.grip);
     return z;
   }
-  function drawArm(state,twin){
+  function drawArm(state,twin,cams,dt){
     if(!detail||!twin?.clientWidth)return;
     poseArm(detail.model,state);
-    detail.model.fixedGripper.visible=!detail.drawGripper(state);
+    const isPractice=practiceView=state.practice===true;
+    practiceStage.visible=isPractice;
+    if(isPractice){
+      const q=detail.cameraHinge.quaternion.setFromAxisAngle(headAxis,state.head_rad);
+      const tip=detail.model.tip, transform=tip.getWorldQuaternion(new T.Quaternion());
+      const center=tip.localToWorld(padCenter.clone().sub(headHinge).applyQuaternion(q).add(headHinge));
+      const opening=Math.max(0,.08788-state.jaw_slide_m[0]-state.jaw_slide_m[1]);
+      practice.step({center:center.toArray(),axis:jawAxis.clone().applyQuaternion(q).applyQuaternion(transform).toArray(),
+        approach:approachAxis.clone().applyQuaternion(q).applyQuaternion(transform).toArray(),openingM:opening,dt});
+      const held=practice.rocks.find(r=>r.held);
+      const inward=held?Math.min(state.jaw_slide_m[0],(.08788-2*held.radius)/2):state.jaw_slide_m[0];
+      detail.model.fixedGripper.visible=!detail.drawGripper({...state,jaw_slide_m:[inward,inward]});
+      practice.rocks.forEach((rock,i)=>practiceMeshes[i].position.set(...rock.position));
+    }else detail.model.fixedGripper.visible=!detail.drawGripper(state);
     // Widen the framing on narrow displays without moving the arm's base frame.
-    const distance=armOrbit.distance*Math.max(1,twin.clientHeight/twin.clientWidth);
-    const horizontal=distance*Math.cos(armOrbit.tilt);
-    armCamera.position.set(armCenter.x+horizontal*Math.cos(armOrbit.angle),
-      armCenter.y+horizontal*Math.sin(armOrbit.angle),armCenter.z+distance*Math.sin(armOrbit.tilt));
-    armCamera.lookAt(armCenter);
+    const o=isPractice?practiceOrbit:armOrbit, target=isPractice?practiceCenter:armCenter;
+    const distance=o.distance*Math.max(1,twin.clientHeight/twin.clientWidth);
+    const horizontal=distance*Math.cos(o.tilt);
+    armCamera.position.set(target.x+horizontal*Math.cos(o.angle),
+      target.y+horizontal*Math.sin(o.angle),target.z+distance*Math.sin(o.tilt));
+    armCamera.lookAt(target);
     renderCanvas(twin,armCamera,undefined,armOnlyScene);
+    if(isPractice)for(const [name,canvas] of cams){
+      const feed=practiceFeeds.get(name);
+      if(feed&&canvas.clientWidth)renderCanvas(canvas,feed,[320,180],armOnlyScene);
+    }
   }
   return {
     chain:arm.chain,ready:base.ready,feeds,loadArm,
+    practiceFeedNames:['Wrist 1','Wrist 2','Rover front'],
+    practiceTcp:angle=>padCenter.clone().sub(headHinge).applyAxisAngle(headAxis,angle).add(headHinge),
+    resetRocks:()=>practice.reset(),
+    heldRock:()=>practice.rocks.findIndex(rock=>rock.held),
     capture(canvas,index){renderCanvas(canvas,feedCameras[index],[640,480]);},
     orbit(dx,dy,view){
       const o=orbitView(view);
@@ -351,10 +413,10 @@ export function buildScene({lite=false}={}){
       o.distance=T.MathUtils.clamp(o.distance*Math.exp(delta*.001),
         view==='arm'?.45:1.1,view==='arm'?3.6:8);
     },
-    draw(state,twin,cams,view,streamFeeds){
+    draw(state,twin,cams,view,streamFeeds,dt=0){
       if(view==='arm'){
         if(streamFeeds)poseRover(state);
-        drawArm(state,twin);
+        drawArm(state,twin,cams,dt);
         return;
       }
       const z=poseRover(state);

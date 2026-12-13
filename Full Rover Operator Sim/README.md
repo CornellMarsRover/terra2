@@ -13,3 +13,14 @@ Start here for full-rover simulation work. Each subsystem has its own folder for
 | [Terrain](terrain/README.md) | Practice terrain and the lander model |
 
 Use the imported 0596 arm for the first rover configuration. The 0415 arm has a reserved folder for later work. The [Gazebo and ROS checks](../docs/simulation.md) cover the existing simulation base.
+
+### Arm rock practice
+
+In Chrome, select **Arm / Rock practice**. Pick a numbered approach pose,
+lower with **Z Up −**, close the jaws, then lift. Opening the jaws drops the
+rock. The two wrist cameras follow the CAD head; Rover front is a fixed
+practice view. **Reset rocks** restores the three starting positions.
+
+The browser models jaw alignment, a held rock, and gravity after release.
+The practice base is stationary. This mode never sends arm motion to Gazebo and
+does not estimate contact force. Select **Gazebo arm** for the live arm controls.

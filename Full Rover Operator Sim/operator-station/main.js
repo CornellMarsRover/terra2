@@ -20,6 +20,15 @@ const params=new URLSearchParams(location.search);
 const remote=params.get('ros')==='1';
 const lite=params.get('quality')!=='full'&&params.get('lite')!=='0';
 state.terrain=remote||params.get('terrain')==='flat'?'flat':'mdrs-practice';
+// These open-jaw approach poses put the CAD pad center 90 mm above each rock.
+const rockApproaches=[
+  [-.130357589,1.491737149,.303330579,-.532627,-.535826093,-.74026],
+  [-.003372867,1.487412076,.076659826,.077541,-.030716894,1.288073],
+  [.395666703,1.422004336,.511223587,2.011585,.586168119,2.393125],
+];
+const homeArm=(rock=1)=>({practice:true,q:rockApproaches[rock].slice(),head_rad:0,grip:1,jaw_slide_m:[0,0],limited:false});
+const localArm=homeArm();
+let practiceMode=true, gripActual=1;
 let rosCameras=false;
 const ros=remote ? rosClient(feedback=>{
   Object.assign(state,feedback,{contact:feedback.contact??null,head_rad:feedback.head_rad??null,jaw_slide_m:feedback.jaw_slide_m??null,suspension:mergeSuspension(state.suspension??null,feedback.suspension)});
@@ -41,13 +50,36 @@ for(const name of scene.feeds.keys()){
   const canvas=document.createElement('canvas');canvas.setAttribute('aria-label',name+' simulated camera');card.append(heading,canvas);
   $('#feeds').append(card);cams.set(name,canvas);
 }
-const feedEntries=[...cams];
+const feedEntries=[...cams],practiceCams=new Map();
+for(const name of scene.practiceFeedNames){
+  const card=document.createElement('article');card.className='feed';
+  const label=document.createElement('label');label.textContent=name;
+  const marker=document.createElement('small');marker.textContent='PRACTICE';label.append(marker);
+  const canvas=document.createElement('canvas');canvas.setAttribute('aria-label',name+' practice camera');
+  card.append(label,canvas);$('#practice-images').append(card);practiceCams.set(name,canvas);
+}
+const practiceEntries=[...practiceCams];
 const hud=Object.fromEntries(['gamepad','mode','vx','vy','yaw','tcp'].map(id=>[id,$('#'+id)]));
 const wheelRows=['Front left','Front right','Rear left','Rear right'].map(name=>{
   const row=document.createElement('div');row.className='wheel';row.textContent=name;
   const number=document.createElement('span');row.append(number);$('#wheels').append(row);return number;
 });
 let view='drive',mode='drive',armView='ik',paused=false;
+const inPractice=()=>view==='arm'&&practiceMode;
+const armState=()=>inPractice()?localArm:state;
+$('#live-source').hidden=!remote;
+$('#practice-source').onclick=()=>{practiceMode=true;clear();pickView('arm');};
+$('#live-source').onclick=()=>{practiceMode=false;clear();pickView('arm');};
+$('#practice-open').onclick=()=>{if(!paused)localArm.grip=1;};
+$('#practice-close').onclick=()=>{if(!paused)localArm.grip=0;};
+const alignButtons=$$('[data-practice-rock]');
+function alignPractice(rock){
+  Object.assign(localArm,homeArm(rock));gripActual=1;clear();
+}
+alignButtons.forEach(button=>button.onclick=()=>{
+  if(!paused&&scene.heldRock()<0)alignPractice(Number(button.dataset.practiceRock));
+});
+$('#practice-reset').onclick=()=>{scene.resetRocks();alignPractice(1);};
 if(lite) $('#feed-panel').hidden=true;
 const clear=()=>{keys.clear();controller.stop();ros?.clear();rumble.stop();};
 const editingSetup=suspensionSettings($('#shock-setup'),remote,clear);
@@ -78,15 +110,22 @@ resetButton.onclick=async()=>{
 };
 function pickView(next){
   view=next;$('main').dataset.view=next;
+  const practice=inPractice();
+  $('main').dataset.practice=String(practice);
+  $('#sim-label').textContent=practice?'ARM PRACTICE':remote?'GAZEBO PHYSICS':'BROWSER PREVIEW';
+  $('#practice-feeds').hidden=$('#rock-practice-controls').hidden=!practice;
+  $('.contact-panel').hidden=practice;
+  $('#practice-source').setAttribute('aria-pressed',String(practiceMode));
+  $('#live-source').setAttribute('aria-pressed',String(!practiceMode));
   $('#heading').textContent={drive:'Drive station',arm:'Arm station',cameras:'Camera wall'}[next];
   if(next!=='cameras'){
     const detailed=next==='arm';
-    $('#twin-title').textContent=detailed?'Arm bench':'Rover twin';
+    $('#twin-title').textContent=practice?'Rock pickup':detailed?'Arm bench':'Rover twin';
     $('#twin-spec').textContent=detailed?'0596 ARM · FULL CAD':'LOW-POLY ARM · DRV-0706 CHASSIS';
     twin.setAttribute('aria-label',detailed?'Detailed 3D rover arm in its base frame':'Interactive 3D rover twin');
     sceneStatus.textContent=detailed?'Loading full arm CAD…':'Loading rover…';
     (detailed?scene.loadArm():scene.ready).then(()=>{
-      if(view===next)sceneStatus.textContent=detailed?'Full arm CAD loaded':'DRV-0706 rover and low-poly arm loaded';
+      if(view===next)sceneStatus.textContent=inPractice()?'Three practice rocks · simplified grasp physics':detailed?'Full arm CAD loaded':'DRV-0706 rover and low-poly arm loaded';
     }).catch(err=>{
       if(view===next)sceneStatus.textContent='Mesh load failed: '+err.message;
     });
@@ -121,21 +160,39 @@ scene.chain.forEach((joint,i)=>{
   input.setAttribute('aria-label',labels[i]+' degrees');
   const output=document.createElement('output');row.append(label,input,output);$('#arm-joints').append(row);
   input.oninput=()=>{if(!input.disabled&&!paused){const value=clamp(zero+rad(Number(input.value)),min,max);
-    if(ros)ros.event({kind:'fk',joint:i,value});
-    else {state.q[i]=value;state.limited=false;}}};
+    if(ros&&!inPractice())ros.event({kind:'fk',joint:i,value});
+    else {const pose=armState();pose.q[i]=value;pose.limited=false;}}};
   sliders.push({input,output,angleDisplay});
 });
 const headTarget=$('#head-target'),gripTarget=$('#grip-target');
 headTarget.oninput=()=>{
-  if(!headTarget.disabled)ros?.event({kind:'head',value:clamp(rad(Number(headTarget.value)),-Math.PI/2,0)});
+  if(headTarget.disabled)return;
+  const value=clamp(rad(Number(headTarget.value)),-Math.PI/2,0);
+  if(inPractice())localArm.head_rad=value;
+  else ros?.event({kind:'head',value});
 };
 gripTarget.oninput=()=>{
-  if(!gripTarget.disabled)ros?.event({kind:'grip',value:clamp(Number(gripTarget.value)/100,0,1)});
+  if(gripTarget.disabled)return;
+  const value=clamp(Number(gripTarget.value)/100,0,1);
+  if(inPractice())localArm.grip=value;
+  else ros?.event({kind:'grip',value});
 };
 function feedbackLabel(element,label){
   if(element.textContent!==label)element.textContent=label;
 }
 function toolFeedback(active,fresh,pad){
+  if(inPractice()){
+    headTarget.disabled=gripTarget.disabled=!active;
+    if(document.activeElement!==headTarget)headTarget.value=degrees(localArm.head_rad);
+    if(document.activeElement!==gripTarget)gripTarget.value=100*localArm.grip;
+    $('#head-angle').textContent=degrees(localArm.head_rad).toFixed(1)+'°';
+    $('#jaw-opening').textContent=Math.round(100*gripActual)+'%';
+    feedbackLabel($('#effector-status'),'Practice head and jaws. No hardware or force-feedback link.');
+    const held=scene.heldRock();
+    alignButtons.forEach(button=>button.disabled=paused||held>=0);
+    feedbackLabel($('#practice-status'),held<0?'Open above a rock, lower the jaws, then close.':'Rock '+(held+1)+' held. Lift or open to release.');
+    return;
+  }
   const installed=fresh&&Number.isFinite(state.head_rad)&&Number.isFinite(state.grip);
   headTarget.disabled=gripTarget.disabled=!active||mode!=='arm'||!installed;
   if(installed){
@@ -163,15 +220,17 @@ function toolFeedback(active,fresh,pad){
 }
 function jog(values,roll=0,forearm=0,grip=0){
   if(paused)return;
+  const pose=armState();
   if(values.some(Boolean)||roll||forearm){
-    const result=stepIK(scene.chain,state.q,new Vector3(...values),roll,forearm,bounds);
-    state.q=result.q;state.limited=result.limited;
+    const tool=inPractice()?scene.practiceTcp(localArm.head_rad):null;
+    const result=stepIK(scene.chain,pose.q,new Vector3(...values),roll,forearm,bounds,tool);
+    pose.q=result.q;pose.limited=result.limited;
   }
-  state.grip=clamp(state.grip+grip,0,1);
+  pose.grip=clamp(pose.grip+grip,0,1);
 }
 function manualJog(delta, roll=0, forearm=0, grip=0) {
   if (paused||resettingPosition) return;
-  if (ros) ros.event({kind:'nudge',delta,roll,forearm,grip});
+  if (ros&&!inPractice()) ros.event({kind:'nudge',delta,roll,forearm,grip});
   else jog(delta,roll,forearm,grip);
 }
 function nudge(target,label,fn){
@@ -206,10 +265,10 @@ function update(t){
   const pads=[...(navigator.getGamepads?.()??[])].filter(Boolean);
   const pad=pads.find(p=>p.mapping==='standard');
   const fresh=Boolean(ros&&ros.fresh(t));
-  const active=!resettingPosition&&!editingSetup()&&!paused&&!document.hidden&&document.hasFocus()&&(!ros||fresh);
+  const active=!resettingPosition&&!editingSetup()&&!paused&&!document.hidden&&document.hasFocus()&&(inPractice()||!ros||fresh);
   const result=controller.update(pad,active);
   if(mode!==result.mode){mode=result.mode;if(view!=='cameras')pickView(mode);}
-  rumble.update(t,pad,state.contact,active&&fresh&&!result.locked&&mode==='arm'&&view==='arm'&&rumbleEnabled.checked);
+  rumble.update(t,pad,state.contact,active&&fresh&&!inPractice()&&!result.locked&&mode==='arm'&&view==='arm'&&rumbleEnabled.checked);
   let out=result.out;
   if(active&&!pad&&keys.size&&mode==='drive'){
     const pressed=k=>+keys.has(k);
@@ -217,7 +276,12 @@ function update(t){
     const magnitude=Math.max(1,Math.hypot(x,y));
     out={...idle(),x:.65*x/magnitude,y:.65*y/magnitude,w:.8*(pressed('q')-pressed('e'))};
   }
-  if(ros){
+  if(inPractice()){
+    if(ros)void ros.update(t,'stop',idle());
+    jog([out.dx*dt,out.dy*dt,out.dz*dt],out.roll*dt,out.forearm*dt,out.grip*dt);
+    if(!paused)gripActual+=clamp(localArm.grip-gripActual,-dt,dt);
+    localArm.jaw_slide_m=[.04*(1-gripActual),.04*(1-gripActual)];
+  }else if(ros){
     void ros.update(t,active?mode:'stop',out);
   }else{
     const body={...out,x:ARM_FRONT*out.x,y:ARM_FRONT*out.y};
@@ -238,7 +302,7 @@ function update(t){
   if(due){
     update.lastHud=t;
     hud.gamepad.textContent=pad?(result.locked?'Center sticks':'Gamepad ready'):(pads.length?'Unsupported mapping':'No gamepad');
-    hud.mode.textContent=paused?'PAUSED':ros&&!ros.fresh(t)?'ROS LINK OFFLINE':mode.toUpperCase()+' INPUT';
+    hud.mode.textContent=paused?'PAUSED':ros&&!inPractice()&&!ros.fresh(t)?'ROS LINK OFFLINE':mode.toUpperCase()+' INPUT';
     const [vx,vy,w]=state.twist??[0,0,0];
     hud.vx.textContent=(ARM_FRONT*vx).toFixed(2)+' m/s';
     hud.vy.textContent=(ARM_FRONT*vy).toFixed(2)+' m/s';
@@ -249,23 +313,28 @@ function update(t){
       wheelRows[i].textContent=degrees(angle).toFixed(0)+'° / '+speed.toFixed(2)+' m/s'+stroke;
     });
     toolFeedback(active,fresh,pad);
+    const shown=armState();
     sliders.forEach(({input,output,angleDisplay},i)=>{
       input.disabled=!active||mode!=='arm';
-      if(document.activeElement!==input)input.value=angleDisplay(state.q[i]);
-      output.textContent=angleDisplay(state.q[i]).toFixed(1)+'°';
+      if(document.activeElement!==input)input.value=angleDisplay(shown.q[i]);
+      output.textContent=angleDisplay(shown.q[i]).toFixed(1)+'°';
     });
-    const tip=fk(scene.chain,state.q).point.toArray().map(x=>x.toFixed(3));
-    hud.tcp.textContent='Arm-base XYZ '+tip.join(' / ')+' m · grip '+Math.round(state.grip*100)+'%'+(state.limited?' · reach limited':'');
+    const tip=fk(scene.chain,shown.q,inPractice()?scene.practiceTcp(localArm.head_rad):null).point.toArray().map(x=>x.toFixed(3));
+    hud.tcp.textContent='Arm-base XYZ '+tip.join(' / ')+' m · grip '+Math.round(shown.grip*100)+'%'+(shown.limited?' · reach limited':'');
   }
   if(!document.hidden && t-(update.lastDraw??-Infinity)>=40){
+    const elapsed=Math.min(.08,(t-(update.lastDraw??t))/1000);
     update.lastDraw=t;
     const preview=new Map();
-    if(view==='cameras'||(view==='drive'&&!lite)){
+    if(inPractice()){
+      update.practiceCamera=((update.practiceCamera??-1)+1)%practiceEntries.length;
+      preview.set(...practiceEntries[update.practiceCamera]);
+    }else if(view==='cameras'||(view==='drive'&&!lite)){
       update.camera=((update.camera??-1)+1)%feedEntries.length;
       preview.set(...feedEntries[update.camera]);
     }
-    scene.draw(state,view==='cameras'?null:twin,preview,view,rosCameras);
-    if(ros&&rosCameras)ros.capture(t,scene.capture);
+    scene.draw(inPractice()?localArm:state,view==='cameras'?null:twin,preview,view,rosCameras,paused?0:elapsed);
+    if(ros&&rosCameras&&!inPractice())ros.capture(t,scene.capture);
   }
   requestAnimationFrame(update);
 }

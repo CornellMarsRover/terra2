@@ -29,7 +29,7 @@ function solve3(a,b) {
   return m.map(row=>row[3]);
 }
 
-export function fk(chain,q) {
+export function fk(chain,q,tool=null) {
   const point=new Vector3(), orientation=new Quaternion(), axes=[],pivots=[];
   chain.forEach(({offset,frame,axis},i)=>{
     point.add(offset.clone().applyQuaternion(orientation));
@@ -37,18 +37,19 @@ export function fk(chain,q) {
     pivots.push(point.clone()); axes.push(axis.clone().applyQuaternion(orientation));
     orientation.multiply(new Quaternion().setFromAxisAngle(axis,q[i]));
   });
+  if(tool)point.add(tool.clone().applyQuaternion(orientation));
   return {point,pivots,axes};
 }
 
-export function stepIK(chain,q,delta,roll=0,forearm=0,bounds=jointBounds(chain)) {
+export function stepIK(chain,q,delta,roll=0,forearm=0,bounds=jointBounds(chain),tool=null) {
   const bound=(value,i)=>clamp(value,bounds[i].min,bounds[i].max);
   const start=q.map(bound);
-  const target=fk(chain,start).point.add(delta);
+  const target=fk(chain,start,tool).point.add(delta);
   const out=start.slice();
   out[3]=bound(out[3]+forearm,3);
   out[5]=bound(out[5]+roll,5);
   for(let i=0;i<16;i++){
-    const {point,pivots,axes}=fk(chain,out);
+    const {point,pivots,axes}=fk(chain,out,tool);
     const err=target.clone().sub(point);
     if(err.length()<.0004) break;
     const cols=keep.map(j=>axes[j].clone().cross(point.clone().sub(pivots[j])).toArray());
@@ -56,7 +57,7 @@ export function stepIK(chain,q,delta,roll=0,forearm=0,bounds=jointBounds(chain))
     const x=solve3(a,err.toArray());
     keep.forEach((j,k)=>{out[j]=bound(out[j]+clamp(cols[k].reduce((s,v,n)=>s+v*x[n],0),-.12,.12),j);});
   }
-  const error=fk(chain,out).point.distanceTo(target);
+  const error=fk(chain,out,tool).point.distanceTo(target);
   if (error>.004) {
     // Keep manual roll available even at the edge of the Cartesian workspace.
     const rolls=start.slice(); rolls[3]=out[3]; rolls[5]=out[5];

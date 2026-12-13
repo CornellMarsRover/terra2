@@ -8,6 +8,7 @@
 <section class="workspace">
   <div class="intro"><h1 id="heading">Drive station</h1><span id="mode" class="badge">DRIVE INPUT</span></div>
   <div id="twin" class="frame"><div class="bar"><b id="twin-title">Rover twin</b><span id="twin-spec">LOW-POLY ARM · DRV-0706 CHASSIS</span></div><canvas id="twin-canvas" aria-label="Interactive 3D rover twin"></canvas><div class="foot"><span id="scene-status" role="status">Loading rover and arm meshes…</span><span>Drag to orbit · scroll to zoom</span></div></div>
+  <section id="practice-feeds" hidden><h2>Practice cameras</h2><div id="practice-images"></div></section>
   <section id="feed-panel"><h2>Camera feeds</h2><div id="feeds"></div></section>
 </section>
 <aside aria-label="Operator controls">
@@ -25,7 +26,15 @@
       <output class="note" aria-live="polite"></output>
     </details>
   </section>
-  <section id="arm-card" hidden><h2>Arm controls</h2><div class="split"><button type="button" data-arm="ik" aria-pressed="true">IK · Cartesian</button><button type="button" data-arm="fk" aria-pressed="false">FK · Joints</button></div>
+  <section id="arm-card" hidden><h2>Arm controls</h2>
+    <div class="split" id="arm-source"><button type="button" id="practice-source" aria-pressed="true">Rock practice</button><button type="button" id="live-source" aria-pressed="false" hidden>Gazebo arm</button></div>
+    <div id="rock-practice-controls" hidden>
+      <p class="note">Stationary practice rover. Align the open jaws around a rock, close, lift, then open to drop.</p>
+      <div class="practice-actions"><button type="button" id="practice-open">Open jaws</button><button type="button" id="practice-close">Close jaws</button><button type="button" id="practice-reset">Reset rocks</button></div>
+      <div class="practice-actions" aria-label="Rock approach poses"><span class="note">Line up:</span><button type="button" data-practice-rock="0" aria-label="Line up over rock 1">1</button><button type="button" data-practice-rock="1" aria-label="Line up over rock 2">2</button><button type="button" data-practice-rock="2" aria-label="Line up over rock 3">3</button></div>
+      <p class="note" id="practice-status" role="status">Three rocks ready.</p>
+    </div>
+    <div class="split"><button type="button" data-arm="ik" aria-pressed="true">IK · Cartesian</button><button type="button" data-arm="fk" aria-pressed="false">FK · Joints</button></div>
   <div id="ik"><p class="eyebrow">TOOL POSITION · 5 MM PER NUDGE</p><div id="nudges"></div><p class="eyebrow">TOOL TRIM</p><div id="trims"></div></div>
   <div id="fk" hidden>
     <div id="arm-joints"></div>

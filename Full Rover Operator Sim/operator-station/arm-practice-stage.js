@@ -1,5 +1,7 @@
 import * as T from 'three';
 
+export const PRACTICE_ARM_BASE_X=-.12;
+
 export function addPracticeRover(scene,ground) {
   const deck=new T.MeshStandardMaterial({color:0x777f7b,roughness:.82});
   const tire=new T.MeshStandardMaterial({color:0x272b2b,roughness:1});
@@ -9,7 +11,7 @@ export function addPracticeRover(scene,ground) {
     m.position.set(...point);scene.add(m);
   };
   box([.68,.51,.125],[-.27,0,-.065],deck);
-  box([.10,.14,.025],[-.01,0,.002],trim);
+  box([.10,.14,.025],[PRACTICE_ARM_BASE_X-.01,0,.002],trim);
   const wheelGeo=new T.CylinderGeometry(.125,.125,.069,12);
   const hubGeo=new T.CylinderGeometry(.057,.057,.073,10);
   for(const x of [-.50,-.035])for(const y of [-.275,.275]){

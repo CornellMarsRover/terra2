@@ -7,17 +7,18 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 
-DEFAULT_CAMERA_LINK = "upper_arm_link"
-# Lens apex fitted to the STL dome beside the Pi. The positive J4 axis is
-# normal to the mounting face, and the bracket's upper edge defines image up.
-DEFAULT_CAMERA_XYZ = (0.07849, 0.05596, -0.00808)
-DEFAULT_CAMERA_RPY = (-20.54, -12.56, -4.54)
-DEFAULT_CAMERA_FOV = 66.
+# Shared with Chrome: lens apex fitted to the STL dome beside the Pi.
+_CAMERA_DIR = Path(__file__).resolve().parent / "arm_0596_description" / "urdf"
+_ARM_CAMERA_PROFILE = json.loads((_CAMERA_DIR / "arm_camera.json").read_text(encoding="utf-8"))
+DEFAULT_CAMERA_LINK = _ARM_CAMERA_PROFILE["parent_link"]
+DEFAULT_CAMERA_XYZ = tuple(_ARM_CAMERA_PROFILE["xyz_m"])
+DEFAULT_CAMERA_RPY = tuple(_ARM_CAMERA_PROFILE["rpy_deg"])
+DEFAULT_CAMERA_FOV = _ARM_CAMERA_PROFILE["vertical_fov_deg"]
 # ARM-0617 / ARM-0610 Camera_module_3_std_model_simple :1 and :2.
 # Use the lens dome centreline at its front surface as the CAD optical origin.
 # Local camera +X looks out of the lens and +Z points away from the ribbon socket.
 _GRIPPER_CAMERA_PROFILE = json.loads((
-    Path(__file__).resolve().parent / "arm_0596_description" / "urdf" / "gripper_cameras.json"
+    _CAMERA_DIR / "gripper_cameras.json"
 ).read_text(encoding="utf-8"))
 GRIPPER_CAMERA_LINK = _GRIPPER_CAMERA_PROFILE["parent_link"]
 GRIPPER_CAMERA_HFOV = _GRIPPER_CAMERA_PROFILE["horizontal_fov_deg"]

@@ -3,7 +3,8 @@ import mdrs from '../gazebo/terrain/mdrs/practice.json';
 import mdrsPhoto from '../gazebo/terrain/mdrs/ortho.jpg?url';
 import {mdrsGroundMaterial} from './desert-detail.js';
 import {createRockPractice} from './rock-practice.js';
-import {addPracticeRover} from './arm-practice-stage.js';
+import {addPracticeRover,PRACTICE_ARM_BASE_X} from './arm-practice-stage.js';
+import armCameraProfile from '../0596 arm/arm_0596_description/urdf/arm_camera.json';
 import cameraProfile from '../0596 arm/arm_0596_description/urdf/gripper_cameras.json';
 import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import urdf from '../0596 arm/arm_0596_description/urdf/arm_0596.urdf?raw';
@@ -96,7 +97,7 @@ function makeArm(root,detailed){
   }
   const tip=links.get('wrist_flange'),fixedGripper=new T.Group();
   tip.add(fixedGripper);
-  const arm={chain,pivots,tip,fixedGripper};
+  const arm={chain,pivots,tip,fixedGripper,links};
   if(!detailed){
     makeProxyArm(root,arm);
     return {...arm,ready:Promise.resolve()};
@@ -302,8 +303,13 @@ export function buildScene({lite=false}={}){
         camera.quaternion.copy(rot(mount.rpy_deg.map(a=>a*Math.PI/180))).multiply(optical);
         mounts.add(camera);practiceFeeds.set('Wrist '+key,camera);
       }
-      practiceFeeds.set('Rover front',camera(practiceStage,'Rover front',[-.14,-.235,.31],[.58,-.015,-.40],65)[1]);
-      detail={model,cameraHinge,drawGripper:makeContactGripper(model.tip)};
+      const upperCam=new T.PerspectiveCamera(armCameraProfile.vertical_fov_deg,4/3,.006,12);
+      upperCam.position.set(...armCameraProfile.xyz_m);
+      upperCam.quaternion.copy(rot(armCameraProfile.rpy_deg.map(a=>a*Math.PI/180))).multiply(optical);
+      model.links.get(armCameraProfile.parent_link).add(upperCam);
+      practiceFeeds.set('Arm camera',upperCam);
+      practiceFeeds.set('Rover front',camera(practiceStage,'Rover front',[-.14,-.235,.31],[.58+PRACTICE_ARM_BASE_X,-.015,-.40],65)[1]);
+      detail={model,root,cameraHinge,drawGripper:makeContactGripper(model.tip)};
     }
     return detail.model.ready;
   }
@@ -371,17 +377,19 @@ export function buildScene({lite=false}={}){
     poseArm(detail.model,state);
     const isPractice=practiceView=state.practice===true;
     practiceStage.visible=isPractice;
+    detail.root.position.x=isPractice?PRACTICE_ARM_BASE_X:0;
     if(isPractice){
       const q=detail.cameraHinge.quaternion.setFromAxisAngle(headAxis,state.head_rad);
       const tip=detail.model.tip, transform=tip.getWorldQuaternion(new T.Quaternion());
       const center=tip.localToWorld(padCenter.clone().sub(headHinge).applyQuaternion(q).add(headHinge));
+      center.x-=PRACTICE_ARM_BASE_X; // The rock exercise keeps its arm-relative coordinates.
       const opening=Math.max(0,.08788-state.jaw_slide_m[0]-state.jaw_slide_m[1]);
       practice.step({center:center.toArray(),axis:jawAxis.clone().applyQuaternion(q).applyQuaternion(transform).toArray(),
         approach:approachAxis.clone().applyQuaternion(q).applyQuaternion(transform).toArray(),openingM:opening,dt});
       const held=practice.rocks.find(r=>r.held);
       const inward=held?Math.min(state.jaw_slide_m[0],(.08788-2*held.radius)/2):state.jaw_slide_m[0];
       detail.model.fixedGripper.visible=!detail.drawGripper({...state,jaw_slide_m:[inward,inward]});
-      practice.rocks.forEach((rock,i)=>practiceMeshes[i].position.set(...rock.position));
+      practice.rocks.forEach(({position:[x,y,z]},i)=>practiceMeshes[i].position.set(x+PRACTICE_ARM_BASE_X,y,z));
     }else detail.model.fixedGripper.visible=!detail.drawGripper(state);
     // Widen the framing on narrow displays without moving the arm's base frame.
     const o=isPractice?practiceOrbit:armOrbit, target=isPractice?practiceCenter:armCenter;
@@ -393,12 +401,12 @@ export function buildScene({lite=false}={}){
     renderCanvas(twin,armCamera,undefined,armOnlyScene);
     if(isPractice)for(const [name,canvas] of cams){
       const feed=practiceFeeds.get(name);
-      if(feed&&canvas.clientWidth)renderCanvas(canvas,feed,[320,180],armOnlyScene);
+      if(feed&&canvas.clientWidth)renderCanvas(canvas,feed,name==='Arm camera'?[320,240]:[320,180],armOnlyScene);
     }
   }
   return {
     chain:arm.chain,ready:base.ready,feeds,loadArm,
-    practiceFeedNames:['Wrist 1','Wrist 2','Rover front'],
+    practiceFeedNames:['Arm camera','Wrist 1','Wrist 2','Rover front'],
     practiceTcp:angle=>padCenter.clone().sub(headHinge).applyAxisAngle(headAxis,angle).add(headHinge),
     resetRocks:()=>practice.reset(),
     heldRock:()=>practice.rocks.findIndex(rock=>rock.held),

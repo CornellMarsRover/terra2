@@ -55,7 +55,9 @@ for(const name of scene.practiceFeedNames){
   const card=document.createElement('article');card.className='feed';
   const label=document.createElement('label');label.textContent=name;
   const marker=document.createElement('small');marker.textContent='PRACTICE';label.append(marker);
-  const canvas=document.createElement('canvas');canvas.setAttribute('aria-label',name+' practice camera');
+  const canvas=document.createElement('canvas');
+  if(name==='Arm camera')canvas.className='arm-camera-preview';
+  canvas.setAttribute('aria-label',name==='Arm camera'?'Arm-mounted practice camera':name+' practice camera');
   card.append(label,canvas);$('#practice-images').append(card);practiceCams.set(name,canvas);
 }
 const practiceEntries=[...practiceCams];

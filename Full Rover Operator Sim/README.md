@@ -18,7 +18,8 @@ Use the imported 0596 arm for the first rover configuration. The 0415 arm has a 
 
 In Chrome, select **Arm / Rock practice**. Pick a numbered approach pose,
 lower with **Z Up −**, close the jaws, then lift. Opening the jaws drops the
-rock. The two wrist cameras follow the CAD head; Rover front is a fixed
+rock. The upper-arm camera follows J4, the two wrist cameras follow the CAD head,
+and Rover front is a fixed
 practice view. **Reset rocks** restores the three starting positions.
 
 The browser models jaw alignment, a held rock, and gravity after release.

@@ -17,11 +17,32 @@ test('L1 toggles once, locks until neutral, then applies all arm channels',()=>{
   assert.equal(c.update(pad([0,0,0,0],[4])).mode,'arm');
   assert.deepEqual(c.update(pad([0,-1,0,0])).out,idle());
   c.update(pad());
-  r=c.update(pad([-1,-1,1,-1],[12,15]));
+  r=c.update(pad([-1,-1,1,-1],[6,15]));
   assert.ok(r.out.dx>0&&r.out.dy>0&&r.out.dz>0&&r.out.roll>0&&r.out.forearm>0&&r.out.grip>0);
   assert.equal(r.out.w,0);
-  r=c.update(pad([1,1,-1,1],[13,14]));
+  r=c.update(pad([1,1,-1,1],[7,14]));
   assert.ok(r.out.dx<0&&r.out.dy<0&&r.out.dz<0&&r.out.roll<0&&r.out.forearm<0&&r.out.grip<0);
+});
+test('right-stick height does not grip; analog triggers do not move the arm',()=>{
+  const c=createController();c.setMode('arm');c.update(pad());c.update(pad());
+  const up=c.update(pad([0,0,0,-1])).out,down=c.update(pad([0,0,0,1])).out;
+  near(up.dz,limits.arm);near(down.dz,-limits.arm);
+  assert.equal(up.grip,0);assert.equal(down.grip,0);
+  const sample=pad([0,0,0,0],[12]);
+  sample.buttons[6]={value:.525,pressed:true};
+  let out=c.update(sample).out;near(out.grip,.5*limits.grip);near(out.dz,0);
+  sample.buttons[7]={value:.525,pressed:true};
+  assert.equal(c.update(sample).out.grip,0);
+  sample.buttons[6]={value:.04,pressed:false};
+  near(c.update(sample).out.grip,-.5*limits.grip);
+});
+test('Arm stays locked until both triggers are released after switching modes',()=>{
+  const c=createController();c.update(pad());c.update(pad());
+  assert.equal(c.update(pad([0,0,0,0],[4,6,7])).mode,'arm');
+  assert.equal(c.update(pad([0,0,0,0],[6,7])).locked,true);
+  assert.equal(c.update(pad([0,0,0,0],[7])).locked,true);
+  assert.equal(c.update(pad()).locked,false);
+  near(c.update(pad([0,0,0,0],[7])).out.grip,-limits.grip);
 });
 test('blur, disconnect, and unsupported mappings suppress output',()=>{
   const c=createController();c.update(pad());c.update(pad());

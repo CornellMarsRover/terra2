@@ -29,17 +29,23 @@ export function createController() {
         seen=null; locked=true; return {mode,out,locked};
       }
       const button=i=>Boolean(pad.buttons?.[i]?.pressed);
+      const trigger=i=>{
+        const value=pad.buttons?.[i]?.value;
+        return Number.isFinite(value)?clamp((value-.05)/.95,0,1):+button(i);
+      };
+      const open=trigger(6),close=trigger(7);
       const fresh=seen!==pad.index;
       if (fresh) { seen=pad.index; previous=button(4); locked=true; }
       const [lx,ly]=stick(pad.axes[0],pad.axes[1]);
       const [rx,ry]=stick(pad.axes[2],pad.axes[3]);
       if (button(4) && !previous) { mode=mode==='drive'?'arm':'drive'; locked=true; }
       previous=button(4);
-      if (locked && !fresh && !previous && !lx && !ly && !rx && !ry && ![12,13,14,15].some(button)) locked=false;
+      if (locked && !fresh && !previous && !lx && !ly && !rx && !ry &&
+          ![12,13,14,15].some(button) && (mode!=='arm'||(!open&&!close))) locked=false;
       if (!locked && mode==='drive') Object.assign(out,{x:-ly*limits.speed,y:-lx*limits.speed,w:-stick(pad.axes[2],0)[0]*limits.yaw});
       if (!locked && mode==='arm') Object.assign(out,{
-        dx:-ly*limits.arm,dy:-lx*limits.arm,dz:(+button(12)-+button(13))*limits.arm,
-        roll:rx*limits.roll,forearm:(+button(15)-+button(14))*limits.roll,grip:-ry*limits.grip,
+        dx:-ly*limits.arm,dy:-lx*limits.arm,dz:-ry*limits.arm,
+        roll:rx*limits.roll,forearm:(+button(15)-+button(14))*limits.roll,grip:(open-close)*limits.grip,
       });
       return {mode,out,locked};
     },

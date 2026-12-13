@@ -3,6 +3,7 @@ import mdrs from '../gazebo/terrain/mdrs/practice.json';
 import mdrsPhoto from '../gazebo/terrain/mdrs/ortho.jpg?url';
 import {mdrsGroundMaterial} from './desert-detail.js';
 import {createRockPractice} from './rock-practice.js';
+import {PRACTICE_FLOOR_Z} from './ee-floor.js';
 import {addPracticeRover,PRACTICE_ARM_BASE_X} from './arm-practice-stage.js';
 import armCameraProfile from '../0596 arm/arm_0596_description/urdf/arm_camera.json';
 import cameraProfile from '../0596 arm/arm_0596_description/urdf/gripper_cameras.json';
@@ -262,7 +263,7 @@ export function buildScene({lite=false}={}){
   const armOnlyScene=new T.Scene();
   armOnlyScene.background=new T.Color(0x202a30);
   armOnlyScene.add(sun.clone(),new T.HemisphereLight(0xbcdfff,0x716050,2));
-  const practiceGround=-.45;
+  const practiceGround=PRACTICE_FLOOR_Z;
   const practice=createRockPractice({groundZ:practiceGround});
   const practiceStage=new T.Group();
   addPracticeRover(practiceStage,practiceGround);
@@ -413,6 +414,7 @@ export function buildScene({lite=false}={}){
     practiceTcp:angle=>padCenter.clone().sub(headHinge).applyAxisAngle(headAxis,angle).add(headHinge),
     resetRocks:()=>practice.reset(),
     heldRock:()=>practice.rocks.findIndex(rock=>rock.held),
+    minimumGripForHeldRock:()=>Math.max(0,(2*(practice.rocks.find(r=>r.held)?.radius??0)-.00788)/.08),
     capture(canvas,index){renderCanvas(canvas,feedCameras[index],[640,480]);},
     orbit(dx,dy,view){
       const o=orbitView(view);

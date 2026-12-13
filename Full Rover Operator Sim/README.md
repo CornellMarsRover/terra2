@@ -22,6 +22,8 @@ rock. The upper-arm camera follows J4, the two wrist cameras follow the CAD head
 and Rover front is a fixed
 practice view. **Reset rocks** restores the three starting positions.
 
+The practice wrist starts half-turned. In practice, the CAD gripper body and
+jaws stop at the floor during jogging, wrist/head movement, and jaw motion.
 The browser models jaw alignment, a held rock, and gravity after release.
 The practice base is stationary. This mode never sends arm motion to Gazebo and
 does not estimate contact force. Select **Gazebo arm** for the live arm controls.

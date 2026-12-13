@@ -8,6 +8,7 @@ import mdrs from '../gazebo/terrain/mdrs/practice.json';
 import {ARM_FRONT,movePreview,previewGround} from './terrain_preview.js';
 import {advanceRoll,clamp,createController,idle,limits,swerve} from './controls.js';
 import {fk,jointBounds,stepIK} from './arm.js';
+import {clipAtFloor,PRACTICE_READY} from './ee-floor.js';
 
 const $=s=>document.querySelector(s);
 const $$=s=>[...document.querySelectorAll(s)];
@@ -20,15 +21,9 @@ const params=new URLSearchParams(location.search);
 const remote=params.get('ros')==='1';
 const lite=params.get('quality')!=='full'&&params.get('lite')!=='0';
 state.terrain=remote||params.get('terrain')==='flat'?'flat':'mdrs-practice';
-// These open-jaw approach poses put the CAD pad center 90 mm above each rock.
-const rockApproaches=[
-  [-.130357589,1.491737149,.303330579,-.532627,-.535826093,-.74026],
-  [-.003372867,1.487412076,.076659826,.077541,-.030716894,1.288073],
-  [.395666703,1.422004336,.511223587,2.011585,.586168119,2.393125],
-];
-const homeArm=(rock=1)=>({practice:true,q:rockApproaches[rock].slice(),head_rad:0,grip:1,jaw_slide_m:[0,0],limited:false});
+const homeArm=(rock=1)=>({practice:true,q:PRACTICE_READY[rock].slice(),head_rad:0,grip:1,jaw_slide_m:[0,0],limited:false});
 const localArm=homeArm();
-let practiceMode=true, gripActual=1;
+let practiceMode=true, gripActual=1, floorLimited=false;
 let rosCameras=false;
 const ros=remote ? rosClient(feedback=>{
   Object.assign(state,feedback,{contact:feedback.contact??null,head_rad:feedback.head_rad??null,jaw_slide_m:feedback.jaw_slide_m??null,suspension:mergeSuspension(state.suspension??null,feedback.suspension)});
@@ -76,7 +71,7 @@ $('#practice-open').onclick=()=>{if(!paused)localArm.grip=1;};
 $('#practice-close').onclick=()=>{if(!paused)localArm.grip=0;};
 const alignButtons=$$('[data-practice-rock]');
 function alignPractice(rock){
-  Object.assign(localArm,homeArm(rock));gripActual=1;clear();
+  Object.assign(localArm,homeArm(rock));gripActual=1;floorLimited=false;clear();
 }
 alignButtons.forEach(button=>button.onclick=()=>{
   if(!paused&&scene.heldRock()<0)alignPractice(Number(button.dataset.practiceRock));
@@ -162,14 +157,31 @@ scene.chain.forEach((joint,i)=>{
   const output=document.createElement('output');row.append(label,input,output);$('#arm-joints').append(row);
   input.oninput=()=>{if(!input.disabled&&!paused){const value=clamp(zero+rad(Number(input.value)),min,max);
     if(ros&&!inPractice())ros.event({kind:'fk',joint:i,value});
-    else {const pose=armState();pose.q[i]=value;pose.limited=false;}}};
+    else {
+      const pose=armState(), q=pose.q.slice();q[i]=value;
+      if(inPractice())movePractice(q);else pose.q=q;
+      pose.limited=false;
+    }}};
   sliders.push({input,output,angleDisplay});
 });
+function movePractice(q=localArm.q,head=localArm.head_rad,grip=gripActual){
+  const changedPose=q.some((value,i)=>value!==localArm.q[i])||head!==localArm.head_rad;
+  const held=scene.heldRock();
+  const heldGrip=held<0?0:scene.minimumGripForHeldRock();
+  const before=[...localArm.q,localArm.head_rad,Math.max(heldGrip,gripActual)];
+  const result=clipAtFloor(scene.chain,before,[...q,head,Math.max(heldGrip,grip)]);
+  localArm.q=result.motion.slice(0,6);
+  localArm.head_rad=result.motion[6];
+  gripActual=grip<heldGrip&&!result.blocked?grip:result.motion[7];
+  localArm.jaw_slide_m=[.04*(1-gripActual),.04*(1-gripActual)];
+  if(result.blocked)floorLimited=true;
+  else if(changedPose)floorLimited=false;
+}
 const headTarget=$('#head-target'),gripTarget=$('#grip-target');
 headTarget.oninput=()=>{
   if(headTarget.disabled)return;
   const value=clamp(rad(Number(headTarget.value)),-Math.PI/2,0);
-  if(inPractice())localArm.head_rad=value;
+  if(inPractice())movePractice(localArm.q,value);
   else ros?.event({kind:'head',value});
 };
 gripTarget.oninput=()=>{
@@ -191,7 +203,7 @@ function toolFeedback(active,fresh,pad){
     feedbackLabel($('#effector-status'),'Practice head and jaws. No hardware or force-feedback link.');
     const held=scene.heldRock();
     alignButtons.forEach(button=>button.disabled=paused||held>=0);
-    feedbackLabel($('#practice-status'),held<0?'Open above a rock, lower the jaws, then close.':'Rock '+(held+1)+' held. Lift or open to release.');
+    feedbackLabel($('#practice-status'),floorLimited?'Ground contact. Raise the tool to continue.':held<0?'Open above a rock, lower the jaws, then close.':'Rock '+(held+1)+' held. Lift or open to release.');
     return;
   }
   const installed=fresh&&Number.isFinite(state.head_rad)&&Number.isFinite(state.grip);
@@ -225,7 +237,8 @@ function jog(values,roll=0,forearm=0,grip=0){
   if(values.some(Boolean)||roll||forearm){
     const tool=inPractice()?scene.practiceTcp(localArm.head_rad):null;
     const result=stepIK(scene.chain,pose.q,new Vector3(...values),roll,forearm,bounds,tool);
-    pose.q=result.q;pose.limited=result.limited;
+    if(inPractice())movePractice(result.q);else pose.q=result.q;
+    pose.limited=result.limited;
   }
   pose.grip=clamp(pose.grip+grip,0,1);
 }
@@ -280,8 +293,7 @@ function update(t){
   if(inPractice()){
     if(ros)void ros.update(t,'stop',idle());
     jog([out.dx*dt,out.dy*dt,out.dz*dt],out.roll*dt,out.forearm*dt,out.grip*dt);
-    if(!paused)gripActual+=clamp(localArm.grip-gripActual,-dt,dt);
-    localArm.jaw_slide_m=[.04*(1-gripActual),.04*(1-gripActual)];
+    if(!paused&&localArm.grip!==gripActual)movePractice(localArm.q,localArm.head_rad,gripActual+clamp(localArm.grip-gripActual,-dt,dt));
   }else if(ros){
     void ros.update(t,active?mode:'stop',out);
   }else{

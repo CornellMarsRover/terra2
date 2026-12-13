@@ -38,7 +38,7 @@ export function fk(chain,q,tool=null) {
     orientation.multiply(new Quaternion().setFromAxisAngle(axis,q[i]));
   });
   if(tool)point.add(tool.clone().applyQuaternion(orientation));
-  return {point,pivots,axes};
+  return {point,pivots,axes,orientation};
 }
 
 export function stepIK(chain,q,delta,roll=0,forearm=0,bounds=jointBounds(chain),tool=null) {

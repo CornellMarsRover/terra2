@@ -69,6 +69,8 @@ $('#practice-source').onclick=()=>{practiceMode=true;clear();pickView('arm');};
 $('#live-source').onclick=()=>{practiceMode=false;clear();pickView('arm');};
 $('#practice-open').onclick=()=>{if(!paused)localArm.grip=1;};
 $('#practice-close').onclick=()=>{if(!paused)localArm.grip=0;};
+const tofLight=$('#tof-light');
+const tofLabels={green:'Target inside the jaw tips',yellow:'Target within 7.5 cm past the jaw tips',red:'No target in range'};
 const alignButtons=$$('[data-practice-rock]');
 function alignPractice(rock){
   Object.assign(localArm,homeArm(rock));gripActual=1;floorLimited=false;clear();
@@ -110,7 +112,7 @@ function pickView(next){
   const practice=inPractice();
   $('main').dataset.practice=String(practice);
   $('#sim-label').textContent=practice?'ARM PRACTICE':remote?'GAZEBO PHYSICS':'BROWSER PREVIEW';
-  $('#practice-feeds').hidden=$('#rock-practice-controls').hidden=!practice;
+  $('#practice-feeds').hidden=$('#rock-practice-controls').hidden=$('#practice-tof').hidden=!practice;
   $('.contact-panel').hidden=practice;
   $('#practice-source').setAttribute('aria-pressed',String(practiceMode));
   $('#live-source').setAttribute('aria-pressed',String(!practiceMode));
@@ -345,6 +347,13 @@ function update(t){
       preview.set(...feedEntries[update.camera]);
     }
     scene.draw(inPractice()?localArm:state,twin,preview,view,rosCameras,paused?0:elapsed);
+    if(inPractice()){
+      const band=scene.tofColor();
+      if(band!==tofLight.dataset.band){
+        tofLight.dataset.band=band;
+        tofLight.setAttribute('aria-label',tofLabels[band]);
+      }
+    }
     if(ros&&rosCameras&&!inPractice())ros.capture(t,scene.capture);
   }
   requestAnimationFrame(update);

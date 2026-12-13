@@ -241,3 +241,14 @@ dd, output, .wheel span {
 #shock-setup input{display:block;width:100%;min-width:0;margin-top:4px;padding:5px 7px;border:1px solid var(--line,#3b4147);border-radius:3px;background:transparent;color:inherit;font:inherit;font-variant-numeric:tabular-nums}
 .shock-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:7px}
 #suspension-settings output{display:block;margin-top:8px}
+
+#practice-tof:not([hidden]) { display: flex; align-items: center; justify-content: space-between; min-height: 42px; }
+#tof-light {
+  --lamp: #e36b63;
+  color: var(--lamp); width: 17px; height: 17px; border-radius: 50%;
+  border: 1px solid currentColor; outline: 3px solid #141719;
+  background: radial-gradient(circle at 38% 32%, white -18%, currentColor 50%, #181b1f 155%);
+  box-shadow: 0 0 13px color-mix(in srgb, currentColor 62%, transparent);
+}
+#tof-light[data-band="green"] { --lamp: #65df97; }
+#tof-light[data-band="yellow"] { --lamp: #efc35a; }

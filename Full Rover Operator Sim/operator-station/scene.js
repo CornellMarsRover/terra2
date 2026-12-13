@@ -3,6 +3,8 @@ import mdrs from '../gazebo/terrain/mdrs/practice.json';
 import mdrsPhoto from '../gazebo/terrain/mdrs/ortho.jpg?url';
 import {mdrsGroundMaterial} from './desert-detail.js';
 import {createRockPractice} from './rock-practice.js';
+import {createPracticeTof} from './practice-tof.js';
+import endEffectorHulls from './end-effector-floor-hulls.json';
 import {PRACTICE_FLOOR_Z} from './ee-floor.js';
 import {addPracticeRover,PRACTICE_ARM_BASE_X} from './arm-practice-stage.js';
 import armCameraProfile from '../0596 arm/arm_0596_description/urdf/arm_camera.json';
@@ -308,6 +310,15 @@ export function buildScene({lite=false}={}){
     const [[front,bottom],[back,top]]=part.pad_face_bounds_xz_m;
     return {min:[front-.07104,-top],max:[back-.07104,-bottom],thickness:.008};
   });
+  const gripperOrigin=V(...gripperGeometry.origin_m);
+  const lensSetback=.040; // Estimate: 4 mm ahead of the shell's foremost CAD extent.
+  const lensPoint=gripperOrigin.clone().addScaledVector(approachAxis,lensSetback);
+  const tipRange=Math.max(...[...endEffectorHulls.left,...endEffectorHulls.right].map(p=>
+    V(...p).sub(lensPoint).dot(approachAxis)));
+  const scanTof=createPracticeTof(tipRange);
+  const tofTargets=practiceStage.children.filter(object=>object.isMesh);
+  const tofWorldPoint=V(),tofWorldRotation=new T.Quaternion();
+  let tofColor='red';
   const optical=new T.Quaternion().setFromRotationMatrix(
     new T.Matrix4().makeBasis(V(0,-1,0),V(0,0,1),V(-1,0,0)));
   let detail=null;
@@ -337,7 +348,11 @@ export function buildScene({lite=false}={}){
       model.links.get(armCameraProfile.parent_link).add(upperCam);
       practiceFeeds.set('Arm camera',upperCam);
       practiceFeeds.set('Rover front',camera(practiceStage,'Rover front',[-.14,-.235,.31],[.58+PRACTICE_ARM_BASE_X,-.015,-.40],65)[1]);
-      detail={model,root,cameraHinge,drawGripper:makeContactGripper(model.tip)};
+      const lens=mesh(new T.CircleGeometry(.003,12),0x20282d);
+      lens.position.copy(lensPoint);
+      lens.quaternion.setFromUnitVectors(V(0,0,1),approachAxis);
+      mounts.add(lens);
+      detail={model,root,cameraHinge,lens,drawGripper:makeContactGripper(model.tip)};
     }
     return detail.model.ready;
   }
@@ -404,7 +419,7 @@ export function buildScene({lite=false}={}){
     if(!detail||!twin?.clientWidth)return;
     poseArm(detail.model,state);
     const isPractice=practiceView=state.practice===true;
-    practiceStage.visible=isPractice;
+    practiceStage.visible=detail.lens.visible=isPractice;
     detail.root.position.x=isPractice?PRACTICE_ARM_BASE_X:0;
     if(isPractice){
       const q=detail.cameraHinge.quaternion.setFromAxisAngle(headAxis,state.head_rad);
@@ -414,13 +429,16 @@ export function buildScene({lite=false}={}){
       const opening=Math.max(0,.08788-state.jaw_slide_m[0]-state.jaw_slide_m[1]);
       practice.step({center:center.toArray(),axis:jawAxis.clone().applyQuaternion(q).applyQuaternion(transform).toArray(),
         approach:approachAxis.clone().applyQuaternion(q).applyQuaternion(transform).toArray(),
-        openingM:opening,support:rockSupport,padFaces:practicePadFaces,dt});
+        openingM:opening,support:rockSupport,padFaces:practicePadFaces,headRad:state.head_rad,dt});
       const grip=T.MathUtils.clamp((opening-.00788)/.08,0,1);
       detail.model.fixedGripper.visible=!detail.drawGripper({...state,jaw_slide_m:practiceJawSlides(grip)});
       practice.rocks.forEach(({position:[x,y,z],quaternion},i)=>{
         practiceMeshes[i].position.set(x+PRACTICE_ARM_BASE_X,y,z);
         if(quaternion)practiceMeshes[i].quaternion.fromArray(quaternion);
       });
+      practiceStage.updateMatrixWorld(true);
+      tofColor=scanTof(detail.lens.getWorldPosition(tofWorldPoint),
+        detail.lens.getWorldQuaternion(tofWorldRotation),tofTargets);
     }else detail.model.fixedGripper.visible=!detail.drawGripper(state);
     // Widen the framing on narrow displays without moving the arm's base frame.
     const o=isPractice?practiceOrbit:armOrbit, target=isPractice?practiceCenter:armCenter;
@@ -441,7 +459,7 @@ export function buildScene({lite=false}={}){
     practiceTcp:angle=>padCenter.clone().sub(headHinge).applyAxisAngle(headAxis,angle).add(headHinge),
     resetRocks:()=>practice.reset(),
     heldRock:()=>practice.rocks.findIndex(rock=>rock.held),
-    practiceJawSlides,
+    practiceJawSlides,tofColor:()=>tofColor,
     capture(canvas,index){renderCanvas(canvas,feedCameras[index],[640,480]);},
     orbit(dx,dy,view){
       const o=orbitView(view);

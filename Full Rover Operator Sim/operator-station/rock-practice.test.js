@@ -85,3 +85,18 @@ test('orientated support gives independent visually matched jaw stops and follow
   assert.equal(scene.jawStops(),null);
   assert.equal(rock.held,false);
 });
+
+test('an open tilted head can push a loose rock behind the pad envelope',()=>{
+  const {rock,start,step}=fixture();
+  const housing=[start[0]+.065,start[1],start[2]+.025];
+  step(.08788,housing,{headRad:-.6});
+  assert.equal(rock.held,false);
+  assert.ok(rock.position[0]>start[0]+.004);
+  assert.equal(rock.position[2],start[2]);
+});
+
+test('CAD housing broad phase leaves room in front of open jaws',()=>{
+  const {rock,start,step}=fixture();
+  step(.08788,[start[0]-.060,start[1],start[2]],{headRad:-.6});
+  assert.deepEqual(rock.position,start);
+});

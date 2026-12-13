@@ -43,7 +43,7 @@ def main(snapshot=None):
         end=monotonic()
         dx=forward["x"]-start["x"];dy=forward["y"]-start["y"]
         c=[(a,b) for a,b in clocks if t<=a<=end]
-        result=dict(drive_m=round(math.cos(start["heading"])*dx+math.sin(start["heading"])*dy,3),
+        result=dict(drive_m=round(-(math.cos(start["heading"])*dx+math.sin(start["heading"])*dy),3),
                     yaw_deg=round(math.degrees(math.remainder(piv["heading"]-forward["heading"],math.tau)),1),
                     start_z_m=round(start_z,3),end_z_m=round(z[-1],3),
                     min_recent_z_m=round(min(z[-150:]),3),

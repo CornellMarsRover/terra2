@@ -59,7 +59,7 @@ def drive_direction_checks():
     reverse = hold("drive", {"x": -.35}, 2.1, samples=reverse_samples)
 
     def along_initial_heading(a, b):
-        yaw = start["heading"]
+        yaw = start["heading"] + tau / 2
         return (b["x"] - a["x"]) * cos(yaw) + (b["y"] - a["y"]) * sin(yaw)
 
     assert along_initial_heading(start, forward) > .15, (start, forward)
@@ -78,7 +78,7 @@ def drive_direction_checks():
     # A module already facing 180 degrees rolls backward for a forward
     # command. Check actual motion along the chassis axis, not raw signs.
     def wheel_forward_speed(wheel):
-        return wheel["speed"] * cos(wheel["angle"])
+        return -wheel["speed"] * cos(wheel["angle"])
 
     fwd_speeds = [wheel_forward_speed(w) for w in forward["wheels"]]
     rev_speeds = [wheel_forward_speed(w) for w in reverse["wheels"]]
@@ -106,9 +106,9 @@ def test():
     hold("stop", {}, 1.)
     start = state()
     forward = hold("drive", {"x": .35}, 2.3)
-    assert forward["x"] - start["x"] > .15, (first, start, forward)
+    assert start["x"] - forward["x"] > .15, (first, start, forward)
     side = hold("drive", {"y": .30}, 3.)
-    assert side["y"] - forward["y"] > .12, (forward, side)
+    assert forward["y"] - side["y"] > .12, (forward, side)
     before = hold("stop", {}, 1.)
     q = before["q"][2]
     after = hold("arm", {}, 1., [{"kind": "fk", "joint": 2, "value": q + .28}])
@@ -120,8 +120,8 @@ def test():
     sleep(.9)
     stop = state()
     assert hypot(*stop["twist"][:2]) < .07, stop
-    print(f"PASS: Gazebo drove {forward['x'] - start['x']:.2f} m forward, "
-          f"{side['y'] - forward['y']:.2f} m sideways, exercised FK/IK, "
+    print(f"PASS: Gazebo drove {start['x'] - forward['x']:.2f} m forward, "
+          f"{forward['y'] - side['y']:.2f} m sideways, exercised FK/IK, "
           "and stopped on stale input.")
 
 

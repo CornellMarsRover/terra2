@@ -36,6 +36,7 @@ def shape(link, kind, name, attrs, xyz=(0, 0, 0), rpy=(0, 0, 0), color=None):
         rgba = fmt(vect(rgba.split(), 4))
         child(child(node, "material", name="cad_" + sha1(rgba.encode()).hexdigest()[:10]),
               "color", rgba=rgba)
+    return node
 
 
 def joint(robot, name, kind, parent, link, xyz, axis=None, rpy=(0, 0, 0)):
@@ -61,6 +62,23 @@ def build(cfg, out_dir):
         if min(dim) <= 0:
             raise ValueError("Body box dimensions must be positive")
         shape(base, "collision", "box", {"size": fmt(dim)}, pos)
+    # Fitted to the visible suspension pieces. Keep open gaps instead of
+    # enclosing the entire wheelbase in a box so appropriately low rocks clear.
+    for proxy in cfg.get("suspension_collision", ()):
+        pos = vect(proxy["xyz"], 3)
+        kind = proxy["kind"]
+        if kind == "box":
+            dims = vect(proxy["size"], 3)
+            attrs = {"size": fmt(dims)}
+        elif kind == "cylinder":
+            dims = vect((proxy["radius"], proxy["length"]), 2)
+            attrs = dict(zip(("radius", "length"), map(lambda x: fmt((x,)), dims), strict=True))
+        else:
+            raise ValueError(f"Unsupported suspension collision: {kind}")
+        if min(dims) <= 0:
+            raise ValueError("Suspension collision dimensions must be positive")
+        yaw = vect((0, 0, proxy.get("yaw", 0)), 3)
+        shape(base, "collision", kind, attrs, pos, yaw).set("name", "guard_" + proxy["name"])
     corners = {"front_left", "front_right", "rear_left", "rear_right"}
     if set(cfg["corners"]) != corners:
         raise ValueError("Provide four distinct named corners")

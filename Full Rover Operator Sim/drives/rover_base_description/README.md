@@ -9,8 +9,10 @@ wheel groups. No arm geometry, arm controls, or hardware plugins are included.
   exported assemblies were rotated about their estimated steer axes to give
   straight-ahead wheels at zero. Only one of the two overlapping tire
   visuals is kept per corner; rolling plates follow the corresponding tires.
-- Tire contact uses cylinders rather than CAD tread. Chassis collision is a
-  single approximate box. Mast and suspension have no collision geometry.
+- Tire contact uses cylinders rather than CAD tread. The central chassis uses
+  a fitted box. Four cylinders and eight oriented boxes fit the suspension
+  housings and diagonal pieces in the CAD export. They leave the belly and
+  suspension gaps open. The mast has no collision geometry.
 - The CAD-derived steer-pivot grid is approximately 783 × 783 mm. The
   retained tire mesh measures about 293 mm diameter × 114 mm wide. All URDF
   lengths are in metres; the root origin is at floor height under the steer

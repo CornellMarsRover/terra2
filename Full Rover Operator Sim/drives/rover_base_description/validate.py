@@ -16,8 +16,11 @@ assert len({j.get('name') for j in joints})==9
 edges = {j.find('child').get('link'): j.find('parent').get('link') for j in joints}
 assert len(edges)==9 and links.keys() - edges.keys() == {'sim_chassis'}
 assert len(urdf.findall('.//visual/geometry/mesh'))==15
-assert len(urdf.findall('.//collision/geometry/cylinder'))==4
-assert len(urdf.findall('.//collision/geometry/box'))==1
+assert len(urdf.findall('.//collision/geometry/cylinder'))==8
+assert len(urdf.findall('.//collision/geometry/box'))==9
+guards = [c for c in links["sim_chassis"].findall("collision") if c.get("name", "").startswith("guard_")]
+assert len(guards) == 12 and len({g.get("name") for g in guards}) == 12
+assert all(float(g.find("origin").get("xyz").split()[2]) >= .41 for g in guards)
 for l in links:
     cur, seen = l, set()
     while cur in edges:

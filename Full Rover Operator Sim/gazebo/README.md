@@ -353,3 +353,34 @@ The feedback uses the simulated normal force on the gripper pads. The
 reported current is an estimate from that force, not a measured motor
 current. The contact fixture is fixed for repeatability. None of these
 commands reach the physical rover.
+
+### Chrome driving on the MDRS training area
+
+Build the operator station with `npm ci && npm run build` in
+`../operator-station`. Then start the physics server from this directory:
+
+```bash
+bash run_controls.sh --mdrs-web
+```
+
+Open the printed Chrome operator URL with `?ros=1`. The command runs
+Gazebo headless by default; the native observer window and Gazebo camera
+rendering are not needed for Chrome. Use `?ros=1&quality=full` only if the
+laptop can handle the additional browser render load. For arm contact
+practice, use the existing gripper profile or add it to this launch.
+
+The arm end is forward for drive commands and cameras. The browser and
+Gazebo use the same terrain triangles, aerial texture, and rock meshes;
+Gazebo uses those rock meshes as collision shapes. The browser-only
+preview blocks the chassis using a conservative geometric envelope. It
+does not model tire forces or produce contact rumble.
+
+Terrain is from the bundled [USGS 3DEP](https://www.usgs.gov/3d-elevation-program)
+bare-earth survey and its matching USDA NAIP image. The near patch retains
+the measured 2 m samples rather than the older 4 m near mesh. It starts on
+relatively level ground east of a measured rise and preserves metre scale.
+Practice rocks are authored, not surveyed objects or official obstacle
+positions. The rigid ground does not model sand sinkage. The
+[2027 URC Q&A](https://urc.marssociety.org/home/requirements-guidelines/qa)
+describes variable natural terrain, loose slopes and steep faces but does
+not specify the exact course or provide its surveyed surface.

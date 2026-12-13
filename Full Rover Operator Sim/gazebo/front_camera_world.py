@@ -21,7 +21,7 @@ def configure(model_path, world_path, size):
             light.text = "false"
     # A visual-only landmark yields an unambiguous image-space motion measurement.
     target = ET.fromstring("""
-      <model name="bench_landmark"><static>true</static><pose>2.7 0 .72 0 0 0</pose>
+      <model name="bench_landmark"><static>true</static><pose>-2.7 0 .72 0 0 0</pose>
       <link name="post"><visual name="green"><geometry><box><size>.05 .16 1.1</size>
       </box></geometry><material><ambient>0 1 0 1</ambient><diffuse>0 1 0 1</diffuse>
       <emissive>0 1 0 1</emissive></material></visual></link></model>""")
@@ -57,7 +57,7 @@ def configure(model_path, world_path, size):
         hfov = 2 * math.atan(math.tan(math.radians(78) / 2) * width / height)
         pitch = math.atan2(.69 - .23, 2.3 - .49)
         chassis.append(ET.fromstring(f"""
-          <sensor name="front_camera" type="camera"><pose>.49 0 .69 0 {pitch} 0</pose>
+          <sensor name="front_camera" type="camera"><pose>-.49 0 .69 0 {pitch} {math.pi}</pose>
           <always_on>true</always_on><update_rate>30</update_rate>
           <topic>/camera_0/image_raw</topic><gz_frame_id>camera_0_optical</gz_frame_id>
           <camera>{mask}<camera_info_topic>/camera_0/camera_info</camera_info_topic>
@@ -67,14 +67,14 @@ def configure(model_path, world_path, size):
         model.write(model_path, encoding="utf-8", xml_declaration=True)
     if not mdrs and os.getenv("TERRA_GZ_DRIVE_ROUTE") == "1":
         arena.append(ET.fromstring("""
-          <model name="park_target"><static>true</static><pose>1.55 .85 .003 0 0 0</pose>
+          <model name="park_target"><static>true</static><pose>-1.55 -.85 .003 0 0 0</pose>
             <link name="mark"><visual name="goal"><geometry><box><size>.52 .52 .002</size></box></geometry>
             <material><ambient>.8 .48 0 1</ambient><diffuse>.8 .48 0 1</diffuse></material>
             </visual></link>
           </model>"""))
         if os.getenv("TERRA_GZ_ROUTE_OBSERVER") == "1":
             arena.append(ET.fromstring("""
-              <model name="route_observer"><static>true</static><pose>3 -3 2.6 0 .48 2.23</pose>
+              <model name="route_observer"><static>true</static><pose>-3 3 2.6 0 .48 -.9115926536</pose>
                 <link name="mount"><sensor name="observer" type="camera">
                 <always_on>true</always_on><update_rate>8</update_rate><topic>/terra_gz/observer/image</topic>
                 <camera><horizontal_fov>1.15</horizontal_fov><image><width>320</width><height>240</height>

@@ -2,6 +2,8 @@ import {Vector3} from 'three';
 import {rosClient} from './ros_client.js';
 import {contactRumble,supportsRumble,validContact} from './contact.js';
 import {buildScene} from './scene.js';
+import mdrs from '../gazebo/terrain/mdrs/practice.json';
+import {ARM_FRONT,movePreview,previewGround} from './terrain_preview.js';
 import {advanceRoll,clamp,createController,idle,limits,swerve} from './controls.js';
 import {fk,jointBounds,stepIK} from './arm.js';
 
@@ -14,7 +16,8 @@ const state={x:0,y:0,heading:0,q:[0,-.35,.7,0,-.4,0],grip:.45,wheels:swerve(idle
 const sceneStatus=$('#scene-status');
 const params=new URLSearchParams(location.search);
 const remote=params.get('ros')==='1';
-const lite=params.get('lite')==='1';
+const lite=params.get('quality')!=='full'&&params.get('lite')!=='0';
+state.terrain=remote||params.get('terrain')==='flat'?'flat':'mdrs-practice';
 let rosCameras=false;
 const ros=remote ? rosClient(feedback=>{
   Object.assign(state,feedback,{contact:feedback.contact??null,head_rad:feedback.head_rad??null,jaw_slide_m:feedback.jaw_slide_m??null});
@@ -23,7 +26,8 @@ const ros=remote ? rosClient(feedback=>{
 const rumble=contactRumble();
 const rumbleEnabled=$('#rumble-enabled');
 rumbleEnabled.onchange=()=>{if(!rumbleEnabled.checked)rumble.stop();};
-if(remote) $('#sim-label').textContent='ROS SIM ONLY';
+if(remote) $('#sim-label').textContent='GAZEBO PHYSICS';
+else $('#sim-label').textContent='BROWSER PREVIEW';
 const twin=$('#twin-canvas'), cams=new Map(), sliders=[];
 let scene;
 try {scene=buildScene({lite});}catch(err){sceneStatus.textContent='WebGL unavailable: '+err.message;throw err;}
@@ -48,7 +52,7 @@ function pickView(next){
   view=next;$('main').dataset.view=next;
   $('#heading').textContent={drive:'Drive station',arm:'Arm station',cameras:'Camera wall'}[next];
   $$('#drive-card,#arm-card,#camera-card').forEach(e=>e.hidden=e.id!==next+'-card');
-  $('#twin').hidden=next==='cameras';$('#feed-panel').hidden=next==='arm';
+  $('#twin').hidden=next==='cameras';$('#feed-panel').hidden=next==='arm'||(lite&&next==='drive');
   $$('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===next));
 }
 $$('[data-view]').forEach(b=>b.onclick=()=>{
@@ -175,12 +179,18 @@ function update(t){
   if(ros){
     void ros.update(t,active?mode:'stop',out);
   }else{
-    const {modules,scale}=swerve(out,state.wheels.map(w=>w.angle));
+    const body={...out,x:ARM_FRONT*out.x,y:ARM_FRONT*out.y};
+    const {modules,scale}=swerve(body,state.wheels.map(w=>w.angle));
     state.wheels=advanceRoll(modules,state.wheels,dt);
-    const h=state.heading, cos=Math.cos(h),sin=Math.sin(h);
-    state.x+=(cos*out.x-sin*out.y)*dt*scale;state.y+=(sin*out.x+cos*out.y)*dt*scale;
+    const cos=Math.cos(state.heading),sin=Math.sin(state.heading);
+    const dx=(cos*body.x-sin*body.y)*dt*scale;
+    const dy=(sin*body.x+cos*body.y)*dt*scale;
+    const x=state.x,y=state.y,desert=state.terrain==='mdrs-practice';
+    [state.x,state.y]=desert?movePreview(mdrs,x,y,dx,dy):[x+dx,y+dy];
+    state.z=desert?previewGround(mdrs,state.x,state.y):0;
     state.heading+=out.w*dt*scale;
-    state.twist=[out.x*scale,out.y*scale,out.w*scale];
+    state.twist=dt>0?[(cos*(state.x-x)+sin*(state.y-y))/dt,
+      (-sin*(state.x-x)+cos*(state.y-y))/dt,out.w*scale]:[0,0,0];
     jog([out.dx*dt,out.dy*dt,out.dz*dt],out.roll*dt,out.forearm*dt,out.grip*dt);
   }
   const due=t-(update.lastHud??-Infinity)>=85;
@@ -189,10 +199,10 @@ function update(t){
     hud.gamepad.textContent=pad?(result.locked?'Center sticks':'Gamepad ready'):(pads.length?'Unsupported mapping':'No gamepad');
     hud.mode.textContent=paused?'PAUSED':ros&&!ros.fresh(t)?'ROS LINK OFFLINE':mode.toUpperCase()+' INPUT';
     const [vx,vy,w]=state.twist??[0,0,0];
-    hud.vx.textContent=vx.toFixed(2)+' m/s';
-    hud.vy.textContent=vy.toFixed(2)+' m/s';
+    hud.vx.textContent=(ARM_FRONT*vx).toFixed(2)+' m/s';
+    hud.vy.textContent=(ARM_FRONT*vy).toFixed(2)+' m/s';
     hud.yaw.textContent=degrees(w).toFixed(1)+'°/s';
-    state.wheels.forEach(({angle,speed},i)=>wheelRows[i].textContent=degrees(angle).toFixed(0)+'° / '+speed.toFixed(2)+' m/s');
+    [...state.wheels].reverse().forEach(({angle,speed},i)=>wheelRows[i].textContent=degrees(angle).toFixed(0)+'° / '+speed.toFixed(2)+' m/s');
     toolFeedback(active,fresh,pad);
     sliders.forEach(({input,output,angleDisplay},i)=>{
       input.disabled=!active||mode!=='arm';

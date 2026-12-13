@@ -11,6 +11,10 @@ work=$(mktemp -d)
 jobs=()
 trap 'for pid in "${jobs[@]}"; do kill -TERM -- "-$pid" 2>/dev/null || true; done; wait || true; rm -rf -- "$work" "$ROS_HOME"' EXIT
 pilot=false
+if [[ "${1:-}" == "--mdrs-web" ]]; then
+    export TERRA_GZ_TERRAIN=mdrs-practice
+    shift
+fi
 if [[ "${1:-}" == "--mdrs-pilot" ]]; then
     export TERRA_GZ_TERRAIN=mdrs
     set -- --front-camera-pilot
@@ -45,6 +49,11 @@ python3 "$here/compose_model.py" "$work" --dynamic "${gripper_profile[@]}"
 
 world=empty.sdf
 render_opts=()
+if [[ "${TERRA_GZ_TERRAIN:-}" == mdrs-practice ]]; then
+    world="$work/terra_mdrs_practice.sdf"
+    python3 "$here/mdrs_practice.py" "$world" --rover "$work/terra_rover.sdf"
+    gz sdf --check "$world"
+fi
 if [[ -n "${TERRA_GZ_CAPTURE:-}" ]]; then
     world="$work/terra_world.sdf"
     python3 "$here/make_world.py" "$world" --capture "$TERRA_GZ_CAPTURE"

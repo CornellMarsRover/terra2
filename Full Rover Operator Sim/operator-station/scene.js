@@ -1,4 +1,6 @@
 import * as T from 'three';
+import mdrs from '../gazebo/terrain/mdrs/practice.json';
+import mdrsPhoto from '../gazebo/terrain/mdrs/ortho.jpg?url';
 import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import urdf from '../0596 arm/arm_0596_description/urdf/arm_0596.urdf?raw';
 import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
@@ -145,6 +147,35 @@ function makeContactGripper(tip){
     return true;
   };
 }
+function makeMdrs(){
+  const group=new T.Group();
+  const surface=new T.BufferGeometry();
+  const vertices=mdrs.vertices_cm.flatMap(([x,y,z])=>[x*.01,y*.01,z*.01]);
+  const [e0,n0,e1,n1]=mdrs.texture_bounds_m;
+  const uv=mdrs.vertices_cm.flatMap(([x,y])=>[(x*.01-e0)/(e1-e0),(y*.01-n0)/(n1-n0)]);
+  surface.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
+  surface.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  surface.setIndex(mdrs.triangles.flat());
+  surface.computeVertexNormals();
+  const texture=new T.TextureLoader().load(mdrsPhoto);
+  texture.colorSpace=T.SRGBColorSpace;
+  group.add(new T.Mesh(surface,new T.MeshStandardMaterial({map:texture,roughness:1})));
+  const rock=new T.BufferGeometry();
+  rock.setAttribute('position',new T.Float32BufferAttribute(mdrs.rock_vertices.flat(),3));
+  rock.setIndex(mdrs.rock_triangles.flat());
+  const flatRock=rock.toNonIndexed();
+  flatRock.computeVertexNormals();
+  const palette=[0xa38a70,0xb29a7e,0x8b7566].map(color=>new T.MeshStandardMaterial({color,roughness:1}));
+  mdrs.rocks.forEach(({xyz,scale,yaw_deg},i)=>{
+    const instance=new T.Mesh(flatRock,palette[i%palette.length]);
+    instance.position.set(...xyz);
+    instance.scale.set(...scale);
+    instance.rotation.z=yaw_deg*Math.PI/180;
+    group.add(instance);
+  });
+  return group;
+}
+
 export function buildScene({lite=false}={}){
   const renderer=new T.WebGLRenderer({antialias:!lite, powerPreference:'high-performance'});
   renderer.setPixelRatio(1);
@@ -154,9 +185,16 @@ export function buildScene({lite=false}={}){
   scene.add(new T.HemisphereLight(0xbcdfff,0x716050,2),sun);
   const floor=mesh(new T.PlaneGeometry(100,100),0x4b443b);floor.position.z=-.018;scene.add(floor);
   const grid=new T.GridHelper(30,60,0x9b8970,0x645b50);grid.rotation.x=Math.PI/2;scene.add(grid);
-  for(const [x,y,h] of [[3,-1,.21],[2,1.25,.34],[4,1.5,.49],[-2,2,.27],[-1.8,-2,.45]]){
-    const block=mesh(new T.BoxGeometry(.76,.60,h),0x8c6953);block.position.set(x,y,h/2);scene.add(block);
-    const edges=new T.LineSegments(new T.EdgesGeometry(block.geometry),new T.LineBasicMaterial({color:0xb89571}));block.add(edges);
+  const desert=makeMdrs();scene.add(desert);
+  let terrainKey=null;
+  function showTerrain(key){
+    const useDesert=key==='mdrs-practice';
+    if(terrainKey===useDesert)return;
+    terrainKey=useDesert;
+    desert.visible=useDesert;floor.visible=!useDesert;grid.visible=!useDesert;
+    const sky=useDesert?0xb1c4d2:0x202a30;
+    scene.background.setHex(sky);
+    scene.fog.color.setHex(sky);scene.fog.density=useDesert?.019:.036;
   }
 
   const rover=new T.Group();scene.add(rover);
@@ -175,15 +213,15 @@ export function buildScene({lite=false}={}){
     cam.position.set(...position);cam.lookAt(...target);parent.add(cam);return [name,cam];
   }
   const feeds=new Map([
-    camera(rover,'Front', [.49,0,.69],[2.3,0,.23],78),
-    camera(rover,'Rear',[-.49,0,.67],[-2,0,.19],76),
+    camera(rover,'Front',[-.49,0,.69],[-2.30,0,.23],78),
+    camera(rover,'Rear',[.49,0,.67],[2,0,.19],76),
     camera(arm.tip,'Wrist',[.1,0,.06],[1.3,0,0],66),
-    camera(rover,'Mast',[.26,-.145,1.80],[3,-.145,.35],82),
-    camera(rover,'Left',[-.1,.49,.66],[.3,2,.05],78),
-    camera(rover,'Right',[-.1,-.49,.66],[.3,-2,.05],78),
+    camera(rover,'Mast',[.26,-.145,1.80],[-3,-.145,.35],82),
+    camera(rover,'Left',[-.1,-.49,.66],[-.3,-2,.05],78),
+    camera(rover,'Right',[-.1,.49,.66],[-.3,2,.05],78),
   ]);
   const chase=new T.PerspectiveCamera(42,1,.045,75);chase.up.set(0,0,1);
-  let viewAngle=-2.0,viewTilt=.38,viewDistance=3.25;
+  let viewAngle=.68,viewTilt=.36,viewDistance=3.3;
   const contexts=new WeakMap();
   const feedCameras=[...feeds.values()];
   function renderCanvas(canvas,camera,size){
@@ -207,7 +245,10 @@ export function buildScene({lite=false}={}){
     orbit(dx,dy){viewAngle-=dx*.008;viewTilt=T.MathUtils.clamp(viewTilt+dy*.006,0,Math.PI/2-.0001);},
     zoom(delta){viewDistance=T.MathUtils.clamp(viewDistance*Math.exp(delta*.001),1.1,8);},
     draw(state,twin,cams){
-      rover.position.set(state.x,state.y,0);rover.rotation.z=state.heading;
+      showTerrain(state.terrain);
+      const z=Number.isFinite(state.z)?state.z:0;
+      rover.position.set(state.x,state.y,z);
+      rover.rotation.set(state.body_roll??0,state.body_pitch??0,state.heading,'ZYX');
       base.wheels.forEach(({steer, roll}, i) => {
         steer.rotation.z = state.wheels[i].angle;
         roll.rotation.y = state.wheels[i].roll ?? 0;
@@ -223,8 +264,8 @@ export function buildScene({lite=false}={}){
         const a=state.heading+viewAngle;
         const horizontal = viewDistance * Math.cos(viewTilt);
         chase.position.set(state.x + horizontal * Math.cos(a), state.y + horizontal * Math.sin(a),
-          .62 + viewDistance * Math.sin(viewTilt));
-        chase.lookAt(state.x,state.y,.62);renderCanvas(twin,chase);
+          z+.62+viewDistance*Math.sin(viewTilt));
+        chase.lookAt(state.x,state.y,z+.62);renderCanvas(twin,chase);
       }
       cams.forEach((canvas,name)=>{if(canvas.clientWidth)renderCanvas(canvas,feeds.get(name));});
     }

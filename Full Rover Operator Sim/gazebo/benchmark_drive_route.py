@@ -13,7 +13,7 @@ from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import CameraInfo, Image
 from test_controls_live import URL, hold, send, state, until
 
-GOAL = (1.55, .85)
+GOAL = (-1.55, -.85)
 PHASES = [
     ("forward", {"x": .40}, 1.65, (1, 0, 0)),
     ("reverse", {"x": -.40}, 1.65, (-1, 0, 0)),
@@ -34,7 +34,7 @@ def wrap(value):
 
 def body_delta(before, after):
     x, y = after["x"]-before["x"], after["y"]-before["y"]
-    a = before["heading"]
+    a = before["heading"] + math.pi
     return (x*math.cos(a)+y*math.sin(a), -x*math.sin(a)+y*math.cos(a),
             wrap(after["heading"]-a))
 
@@ -96,7 +96,8 @@ def park():
         h = s["heading"]
         if math.hypot(dx,dy)<.12:
             break
-        x, y = dx*math.cos(h)+dy*math.sin(h), -dx*math.sin(h)+dy*math.cos(h)
+        a = h + math.pi  # The command frame faces the arm; odom does not change.
+        x, y = dx*math.cos(a)+dy*math.sin(a), -dx*math.sin(a)+dy*math.cos(a)
         scale = min(1.4, .50/max(math.hypot(x,y), .001))
         send("drive", {"x":x*scale, "y":y*scale, "w":max(-.35,min(.35,-h*.6))})
         sleep(.065)

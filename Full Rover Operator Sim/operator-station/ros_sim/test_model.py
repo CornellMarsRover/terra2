@@ -65,11 +65,19 @@ class ModelTests(unittest.TestCase):
     def test_only_active_subsystem_moves(self):
         q = self.sim.q.copy()
         self.sim.tick({"x": 1., "dy": .10}, "drive", .05)
-        self.assertAlmostEqual(self.sim.x, .05)
+        self.assertAlmostEqual(self.sim.x, -.05)
         np.testing.assert_array_equal(self.sim.q, q)
         self.sim.tick({"x": 1., "dz": .10}, "arm", .05)
-        self.assertAlmostEqual(self.sim.x, .05)
+        self.assertAlmostEqual(self.sim.x, -.05)
         self.assertFalse(np.array_equal(self.sim.q, q))
+
+    def test_arm_end_is_operator_front_at_rotated_heading(self):
+        self.sim.heading = math.pi / 2
+        self.sim.tick({"x": .5, "y": .4, "w": .3}, "drive", .05)
+        np.testing.assert_allclose(self.sim.twist, (-.5, -.4, .3))
+        self.assertAlmostEqual(self.sim.x, .02)
+        self.assertAlmostEqual(self.sim.y, -.025)
+        self.assertGreater(self.sim.heading, math.pi / 2)
 
     def test_reverse_and_stop_preserve_wheel_phase(self):
         self.sim.tick({"x": -1.0}, "drive", 0.04)
@@ -77,7 +85,7 @@ class ModelTests(unittest.TestCase):
         self.sim.tick({}, "stop", 0.04)
         for wheel, stopped, radius in zip(rolling, self.sim.modules, RADII, strict=True):
             self.assertAlmostEqual(wheel["angle"], 0.0)
-            self.assertAlmostEqual(wheel["roll"], -0.04 / radius)
+            self.assertAlmostEqual(wheel["roll"], 0.04 / radius)
             self.assertAlmostEqual(stopped["roll"], wheel["roll"])
 
     def test_0596_nudge(self):

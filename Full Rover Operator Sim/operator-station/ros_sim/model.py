@@ -107,7 +107,9 @@ class Sim:
     def tick(self, raw, mode, dt):
         dt = max(0., min(dt, .05))
         cmd = {key: safe_number(raw.get(key), scale) for key, scale in zip(FIELDS, SCALES, strict=True)}
-        output = cmd if mode == "drive" else EMPTY
+        # The unmodified CAD mount faces chassis -X. Operator inputs are
+        # arm-first, while wheel kinematics and published odometry stay physical.
+        output = {**cmd, "x": -cmd["x"], "y": -cmd["y"]} if mode == "drive" else EMPTY
         previous = self.modules
         self.modules, scale = steer(output, previous)
         for old, wheel, radius in zip(previous, self.modules, RADII, strict=True):

@@ -85,7 +85,7 @@ class Controls(Node):
     def read_odom(self, msg):
         p, o = msg.pose.pose.position, msg.pose.pose.orientation
         t = msg.twist.twist
-        v = [p.x, p.y, o.x, o.y, o.z, o.w, t.linear.x, t.linear.y, t.angular.z]
+        v = [p.x, p.y, p.z, o.x, o.y, o.z, o.w, t.linear.x, t.linear.y, t.angular.z]
         if all(map(math.isfinite, v)):
             self.odom = msg
             self.last_odom = monotonic()
@@ -168,7 +168,10 @@ class Controls(Node):
             "head_rad": float(head_rad) if math.isfinite(head_rad) else None,
             "jaw_slide_m": [float(left), float(right)] if grip_feedback is not None else None,
             "contact": contact,
-            "x": p.x, "y": p.y,
+            "x": p.x, "y": p.y, "z": p.z,
+            "body_roll": math.atan2(2*(o.w*o.x + o.y*o.z), 1-2*(o.x*o.x + o.y*o.y)),
+            "body_pitch": math.asin(max(-1., min(1., 2*(o.w*o.y - o.z*o.x)))),
+            "terrain": os.environ.get("TERRA_GZ_TERRAIN", "flat"),
             "heading": math.atan2(2*(o.w*o.z + o.x*o.y), 1-2*(o.y*o.y+o.z*o.z)),
             "q": [self.joints[j] for j in ARM_JOINTS],
             "wheels": feedback, "twist": [twist.linear.x, twist.linear.y, twist.angular.z],

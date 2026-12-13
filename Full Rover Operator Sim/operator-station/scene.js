@@ -1,6 +1,7 @@
 import * as T from 'three';
 import mdrs from '../gazebo/terrain/mdrs/practice.json';
 import mdrsPhoto from '../gazebo/terrain/mdrs/ortho.jpg?url';
+import {mdrsGroundMaterial} from './desert-detail.js';
 import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import urdf from '../0596 arm/arm_0596_description/urdf/arm_0596.urdf?raw';
 import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
@@ -208,7 +209,7 @@ function makeMdrs(){
   surface.computeVertexNormals();
   const texture=new T.TextureLoader().load(mdrsPhoto);
   texture.colorSpace=T.SRGBColorSpace;
-  group.add(new T.Mesh(surface,new T.MeshStandardMaterial({map:texture,roughness:1})));
+  group.add(new T.Mesh(surface,mdrsGroundMaterial(texture)));
   const rock=new T.BufferGeometry();
   rock.setAttribute('position',new T.Float32BufferAttribute(mdrs.rock_vertices.flat(),3));
   rock.setIndex(mdrs.rock_triangles.flat());

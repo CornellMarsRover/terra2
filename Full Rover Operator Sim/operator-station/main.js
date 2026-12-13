@@ -1,6 +1,7 @@
 import {Vector3} from 'three';
 import {rosClient} from './ros_client.js';
 import {suspensionSettings} from './suspension-settings.js';
+import {mergeSuspension} from './suspension-telemetry.js';
 import {contactRumble,supportsRumble,validContact} from './contact.js';
 import {buildScene} from './scene.js';
 import mdrs from '../gazebo/terrain/mdrs/practice.json';
@@ -21,7 +22,7 @@ const lite=params.get('quality')!=='full'&&params.get('lite')!=='0';
 state.terrain=remote||params.get('terrain')==='flat'?'flat':'mdrs-practice';
 let rosCameras=false;
 const ros=remote ? rosClient(feedback=>{
-  Object.assign(state,feedback,{contact:feedback.contact??null,head_rad:feedback.head_rad??null,jaw_slide_m:feedback.jaw_slide_m??null,suspension:feedback.suspension??null});
+  Object.assign(state,feedback,{contact:feedback.contact??null,head_rad:feedback.head_rad??null,jaw_slide_m:feedback.jaw_slide_m??null,suspension:mergeSuspension(state.suspension??null,feedback.suspension)});
   rosCameras=feedback.cameras===true;
 }) : null;
 const rumble=contactRumble();

@@ -4,6 +4,7 @@ import mdrsPhoto from '../gazebo/terrain/mdrs/ortho.jpg?url';
 import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import urdf from '../0596 arm/arm_0596_description/urdf/arm_0596.urdf?raw';
 import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
+import mastLite from './mast-lite.obj?url';
 import {moduleNames, roverGeometry} from './controls.js';
 import {makeSuspension} from './suspension-visual.js';
 import gripperGeometry from '../0596 arm/arm_0596_description/meshes/arm_0610_contact/geometry.json';
@@ -45,7 +46,9 @@ function makeBase(rover) {
   const materials = new Map();
   const ready = Promise.all(Object.entries(roverGeometry.meshes).flatMap(([link, entries]) =>
     entries.map(async ({file, rgba, xyz = [0,0,0], rpy = [0,0,0]}) => {
-      if (!loaded.has(file)) loaded.set(file, loader.loadAsync(meshFiles['../drives/rover_base_description/' + file]));
+      const url=file==='meshes/mast_and_deck_equipment.obj'
+        ?mastLite:meshFiles['../drives/rover_base_description/' + file];
+      if (!loaded.has(file)) loaded.set(file, loader.loadAsync(url));
       const group = (await loaded.get(file)).clone(true);
       if (!materials.has(rgba)) {
         const rgb = rgba.split(/\s+/).slice(0, 3).map(Number);

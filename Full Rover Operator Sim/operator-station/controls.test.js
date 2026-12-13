@@ -36,6 +36,15 @@ test('right-stick height does not grip; analog triggers do not move the arm',()=
   sample.buttons[6]={value:.04,pressed:false};
   near(c.update(sample).out.grip,-.5*limits.grip);
 });
+test('a straight height jog ignores side play below the wrist roll dead zone',()=>{
+  const c=createController();c.setMode('arm');c.update(pad());c.update(pad());
+  const down=c.update(pad([0,0,.12,.38])).out;
+  assert(down.dz<0);
+  assert.equal(down.roll,0);
+  const roll=c.update(pad([0,0,.45,.10])).out;
+  near(roll.dz,0);
+  assert(roll.roll>0);
+});
 test('Arm stays locked until both triggers are released after switching modes',()=>{
   const c=createController();c.update(pad());c.update(pad());
   assert.equal(c.update(pad([0,0,0,0],[4,6,7])).mode,'arm');

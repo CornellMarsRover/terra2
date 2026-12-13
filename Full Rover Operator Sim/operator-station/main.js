@@ -203,7 +203,7 @@ function toolFeedback(active,fresh,pad){
     feedbackLabel($('#effector-status'),'Practice head and jaws. No hardware or force-feedback link.');
     const held=scene.heldRock();
     alignButtons.forEach(button=>button.disabled=paused||held>=0);
-    feedbackLabel($('#practice-status'),floorLimited?'Ground contact. Raise the tool to continue.':held<0?'Open above a rock, lower the jaws, then close.':'Rock '+(held+1)+' held. Lift or open to release.');
+    feedbackLabel($('#practice-status'),floorLimited?'Ground contact. Raise the tool to continue.':localArm.limited?'Arm reach limit. Move inward or change the wrist angle.':held<0?'Open above a rock, lower the jaws, then close.':'Rock '+(held+1)+' held. Lift or open to release.');
     return;
   }
   const installed=fresh&&Number.isFinite(state.head_rad)&&Number.isFinite(state.grip);

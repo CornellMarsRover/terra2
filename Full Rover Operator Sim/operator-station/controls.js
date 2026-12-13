@@ -43,10 +43,14 @@ export function createController() {
       if (locked && !fresh && !previous && !lx && !ly && !rx && !ry &&
           ![12,13,14,15].some(button) && (mode!=='arm'||(!open&&!close))) locked=false;
       if (!locked && mode==='drive') Object.assign(out,{x:-ly*limits.speed,y:-lx*limits.speed,w:-stick(pad.axes[2],0)[0]*limits.yaw});
-      if (!locked && mode==='arm') Object.assign(out,{
-        dx:-ly*limits.arm,dy:-lx*limits.arm,dz:-ry*limits.arm,
-        roll:rx*limits.roll,forearm:(+button(15)-+button(14))*limits.roll,grip:(open-close)*limits.grip,
-      });
+      if (!locked && mode==='arm') {
+        // Height and roll command different joints. Give each axis its own dead zone.
+        const armRoll=stick(pad.axes[2],0)[0],armZ=stick(0,pad.axes[3])[1];
+        Object.assign(out,{
+          dx:-ly*limits.arm,dy:-lx*limits.arm,dz:-armZ*limits.arm,
+          roll:armRoll*limits.roll,forearm:(+button(15)-+button(14))*limits.roll,grip:(open-close)*limits.grip,
+        });
+      }
       return {mode,out,locked};
     },
   };

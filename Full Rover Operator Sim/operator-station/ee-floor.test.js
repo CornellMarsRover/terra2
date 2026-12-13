@@ -52,3 +52,22 @@ test('downward jog stops at the CAD surface and immediately allows an upward mov
   assert(!up.blocked);
   assert(lowestEndEffector(chain,up.motion)>lowestEndEffector(chain,p)+.002);
 });
+
+test('a slight vertical stick input accumulates real motion instead of falling below IK tolerance',()=>{
+  const ready=[...PRACTICE_READY[1],0,1];
+  for(const sign of [-1,1]){
+    let p=ready;
+    const start=fk(chain,p.slice(0,6),tool).point;
+    for(let i=0;i<65;i++){
+      const before=fk(chain,p.slice(0,6),tool).point;
+      const move=step(p,sign*.00012);
+      assert(!move.blocked);
+      p=move.motion;
+      const now=fk(chain,p.slice(0,6),tool).point;
+      assert(sign*(now.z-before.z)>.00006,'nonzero jog was swallowed');
+    }
+    const end=fk(chain,p.slice(0,6),tool).point;
+    assert(sign*(end.z-start.z)>.0065);
+    assert(Math.hypot(end.x-start.x,end.y-start.y)<.00035);
+  }
+});

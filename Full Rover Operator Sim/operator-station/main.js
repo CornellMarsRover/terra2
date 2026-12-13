@@ -20,7 +20,7 @@ const lite=params.get('quality')!=='full'&&params.get('lite')!=='0';
 state.terrain=remote||params.get('terrain')==='flat'?'flat':'mdrs-practice';
 let rosCameras=false;
 const ros=remote ? rosClient(feedback=>{
-  Object.assign(state,feedback,{contact:feedback.contact??null,head_rad:feedback.head_rad??null,jaw_slide_m:feedback.jaw_slide_m??null});
+  Object.assign(state,feedback,{contact:feedback.contact??null,head_rad:feedback.head_rad??null,jaw_slide_m:feedback.jaw_slide_m??null,suspension:feedback.suspension??null});
   rosCameras=feedback.cameras===true;
 }) : null;
 const rumble=contactRumble();
@@ -31,7 +31,7 @@ else $('#sim-label').textContent='BROWSER PREVIEW';
 const twin=$('#twin-canvas'), cams=new Map(), sliders=[];
 let scene;
 try {scene=buildScene({lite});}catch(err){sceneStatus.textContent='WebGL unavailable: '+err.message;throw err;}
-scene.ready.then(()=>sceneStatus.textContent='DRV-0706 chassis and 0596 arm loaded').catch(err=>sceneStatus.textContent='Mesh load failed: '+err.message);
+
 for(const name of scene.feeds.keys()){
   const card=document.createElement('article');card.className='feed';
   const heading=document.createElement('label');heading.textContent=name;
@@ -51,6 +51,18 @@ const clear=()=>{keys.clear();controller.stop();ros?.clear();rumble.stop();};
 function pickView(next){
   view=next;$('main').dataset.view=next;
   $('#heading').textContent={drive:'Drive station',arm:'Arm station',cameras:'Camera wall'}[next];
+  if(next!=='cameras'){
+    const detailed=next==='arm';
+    $('#twin-title').textContent=detailed?'Arm bench':'Rover twin';
+    $('#twin-spec').textContent=detailed?'0596 ARM · FULL CAD':'LOW-POLY ARM · DRV-0706 CHASSIS';
+    twin.setAttribute('aria-label',detailed?'Detailed 3D rover arm in its base frame':'Interactive 3D rover twin');
+    sceneStatus.textContent=detailed?'Loading full arm CAD…':'Loading rover…';
+    (detailed?scene.loadArm():scene.ready).then(()=>{
+      if(view===next)sceneStatus.textContent=detailed?'Full arm CAD loaded':'DRV-0706 rover and low-poly arm loaded';
+    }).catch(err=>{
+      if(view===next)sceneStatus.textContent='Mesh load failed: '+err.message;
+    });
+  }
   $$('#drive-card,#arm-card,#camera-card').forEach(e=>e.hidden=e.id!==next+'-card');
   $('#twin').hidden=next==='cameras';$('#feed-panel').hidden=next==='arm'||(lite&&next==='drive');
   $$('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===next));
@@ -60,6 +72,7 @@ $$('[data-view]').forEach(b=>b.onclick=()=>{
   if(next!=='cameras'){controller.setMode(next);mode=next;clear();}
   pickView(next);
 });
+pickView(view);
 $$('[data-arm]').forEach(b=>b.onclick=()=>{
   armView=b.dataset.arm;$('#ik').hidden=armView!=='ik';$('#fk').hidden=armView!=='fk';
   $$('[data-arm]').forEach(c=>c.setAttribute('aria-pressed',c===b));
@@ -156,8 +169,8 @@ document.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
 addEventListener('blur',clear);document.addEventListener('visibilitychange',clear);
 addEventListener('gamepaddisconnected',clear);
 twin.onpointerdown=e=>twin.setPointerCapture(e.pointerId);
-twin.onpointermove=e=>{if(twin.hasPointerCapture(e.pointerId))scene.orbit(e.movementX,e.movementY);};
-twin.addEventListener('wheel',e=>{if(e.ctrlKey)return;e.preventDefault();scene.zoom(e.deltaY);},{passive:false});
+twin.onpointermove=e=>{if(twin.hasPointerCapture(e.pointerId))scene.orbit(e.movementX,e.movementY,view);};
+twin.addEventListener('wheel',e=>{if(e.ctrlKey)return;e.preventDefault();scene.zoom(e.deltaY,view);},{passive:false});
 
 function update(t){
   const dt=Math.min(.04,(t-(update.previous??t))/1000);
@@ -202,7 +215,11 @@ function update(t){
     hud.vx.textContent=(ARM_FRONT*vx).toFixed(2)+' m/s';
     hud.vy.textContent=(ARM_FRONT*vy).toFixed(2)+' m/s';
     hud.yaw.textContent=degrees(w).toFixed(1)+'°/s';
-    [...state.wheels].reverse().forEach(({angle,speed},i)=>wheelRows[i].textContent=degrees(angle).toFixed(0)+'° / '+speed.toFixed(2)+' m/s');
+    [...state.wheels].reverse().forEach(({angle,speed},i)=>{
+      const bump=state.suspension?.travel_m?.[state.wheels.length-1-i];
+      const stroke=Number.isFinite(bump)?' / '+(bump>0?'+':'')+Math.round(bump*1000)+' mm':'';
+      wheelRows[i].textContent=degrees(angle).toFixed(0)+'° / '+speed.toFixed(2)+' m/s'+stroke;
+    });
     toolFeedback(active,fresh,pad);
     sliders.forEach(({input,output,angleDisplay},i)=>{
       input.disabled=!active||mode!=='arm';
@@ -219,7 +236,7 @@ function update(t){
       update.camera=((update.camera??-1)+1)%feedEntries.length;
       preview.set(...feedEntries[update.camera]);
     }
-    scene.draw(state,view==='cameras'?null:twin,preview);
+    scene.draw(state,view==='cameras'?null:twin,preview,view,rosCameras);
     if(ros&&rosCameras)ros.capture(t,scene.capture);
   }
   requestAnimationFrame(update);

@@ -35,7 +35,7 @@ function makeBase(rover) {
     steer.add(roll);
     links[steer.name] = steer;
     links[roll.name] = roll;
-    return {steer, roll};
+    return {steer,roll,restZ:corner.steer_xyz[2]};
   });
 
   const loader = new OBJLoader();
@@ -61,9 +61,7 @@ function makeBase(rover) {
 
 
 const files=import.meta.glob('../0596 arm/arm_0596_description/meshes/*.stl',{eager:true,query:'?url',import:'default'});
-const previews=import.meta.glob('./meshes-preview/*.stl',{eager:true,query:'?url',import:'default'});
-const meshUrls=entries=>new Map(Object.entries(entries).map(([path,url])=>[path.split('/').pop(),url]));
-const fullArmUrls=meshUrls(files), previewArmUrls=meshUrls(previews);
+const fullArmUrls=new Map(Object.entries(files).map(([path,url])=>[path.split('/').pop(),url]));
 const V=(x,y,z)=>new T.Vector3(x,y,z);
 const xyz=(node,attr,defaultValue='0 0 0')=>(node?.getAttribute(attr)??defaultValue).trim().split(/\s+/).map(Number);
 const rot=(angles)=>new T.Quaternion().setFromEuler(new T.Euler(...angles,'ZYX'));
@@ -71,7 +69,7 @@ const core=new T.MeshStandardMaterial({color:0xb4bbc1,metalness:.18,roughness:.6
 const brass=new T.MeshStandardMaterial({color:0xf0ad61,metalness:.25,roughness:.54});
 function mesh(geometry,color){return new T.Mesh(geometry,new T.MeshStandardMaterial({color,roughness:.76}));}
 
-function makeArm(root,lite){
+function makeArm(root,detailed){
   const xml=new DOMParser().parseFromString(urdf,'text/xml');
   const chain=[],pivots=[],links=new Map([['base_link',root]]);
   let parent='base_link';
@@ -88,6 +86,11 @@ function makeArm(root,lite){
   }
   const tip=links.get('wrist_flange'),fixedGripper=new T.Group();
   tip.add(fixedGripper);
+  const arm={chain,pivots,tip,fixedGripper};
+  if(!detailed){
+    makeProxyArm(root,arm);
+    return {...arm,ready:Promise.resolve()};
+  }
   const pending=[],loader=new STLLoader(),loaded=new Map();
   for(const link of xml.querySelectorAll('link')){
     const group=links.get(link.getAttribute('name'));
@@ -95,7 +98,7 @@ function makeArm(root,lite){
     for(const visual of link.querySelectorAll('visual')){
       const model=visual.querySelector('mesh'); if(!model)continue;
       const name=model.getAttribute('filename').split('/').pop();
-      const file=(lite?previewArmUrls:fullArmUrls).get(name)??fullArmUrls.get(name);
+      const file=fullArmUrls.get(name);
       if(!file){pending.push(Promise.reject(Error('Missing STL '+name)));continue;}
       if(!loaded.has(file))loaded.set(file,loader.loadAsync(file));
       pending.push(loaded.get(file).then(g=>{
@@ -111,7 +114,47 @@ function makeArm(root,lite){
       }));
     }
   }
-  return {chain,pivots,tip,fixedGripper,ready:Promise.all(pending)};
+  return {...arm,ready:Promise.all(pending)};
+}
+
+function makeProxyArm(root,arm){
+  // The six URDF pivots still follow the real joint state. Drive needs only
+  // the envelope and pose, so it fetches no STL files for the arm.
+  const links=[root,...arm.pivots];
+  const linkRadius=[.069,.058,.037,.049,.034,.027];
+  const up=V(0,1,0);
+  const hub=new T.SphereGeometry(1,8,5);
+  arm.chain.forEach(({offset},i)=>{
+    const radius=linkRadius[i];
+    const joint=new T.Mesh(hub,i===0?brass:core);
+    joint.scale.setScalar(radius);
+    links[i].add(joint);
+    const length=offset.length();
+    if(length<.001)return;
+    const tube=new T.Mesh(new T.CylinderGeometry(radius*.68,radius*.82,length,8,1),core);
+    tube.position.copy(offset).multiplyScalar(.5);
+    tube.quaternion.setFromUnitVectors(up,offset.clone().normalize());
+    links[i].add(tube);
+  });
+  const wrist=new T.Mesh(new T.BoxGeometry(.12,.072,.075),brass);
+  wrist.position.x=.054;
+  arm.tip.add(wrist);
+}
+
+function makeFingers(tip){
+  return [-1,1].map(side=>{
+    const finger=mesh(new T.BoxGeometry(.085,.014,.022),0xd8a978);
+    tip.add(finger);
+    return [side,finger];
+  });
+}
+
+function poseArm(arm,state){
+  arm.pivots.forEach((pivot,i)=>pivot.quaternion.setFromAxisAngle(arm.chain[i].axis,state.q[i]));
+}
+
+function poseFingers(fingers,grip){
+  fingers.forEach(([side,finger])=>finger.position.set(.065,side*(.016+.044*grip),0));
 }
 
 function makeContactGripper(tip){
@@ -203,11 +246,23 @@ export function buildScene({lite=false}={}){
   armRoot.position.set(...roverGeometry.arm_mount);
   armRoot.rotation.z = roverGeometry.arm_mount_yaw;
   rover.add(armRoot);
-  const arm=makeArm(armRoot,lite);
-  const drawGripper=makeContactGripper(arm.tip);
-  const fingers=[-1,1].map(i=>{
-    const m=mesh(new T.BoxGeometry(.085,.014,.022),0xd8a978);arm.tip.add(m);return [i,m];
-  });
+  const arm=makeArm(armRoot,false);
+  const fingers=makeFingers(arm.tip);
+  const armOnlyScene=new T.Scene();
+  armOnlyScene.background=new T.Color(0x202a30);
+  armOnlyScene.add(sun.clone(),new T.HemisphereLight(0xbcdfff,0x716050,2));
+  let detail=null;
+  function loadArm(){
+    if(!detail){
+      // The wrist has the same neutral geometry and base axes as the URDF.
+      // Do not attach it to the rover or load its mesh until Arm is selected.
+      const root=new T.Group();
+      armOnlyScene.add(root);
+      const model=makeArm(root,true);
+      detail={model,drawGripper:makeContactGripper(model.tip)};
+    }
+    return detail.model.ready;
+  }
   function camera(parent,name,position,target,fov){
     const cam=new T.PerspectiveCamera(fov,1,.035,65);cam.up.set(0,0,1);
     cam.position.set(...position);cam.lookAt(...target);parent.add(cam);return [name,cam];
@@ -221,11 +276,16 @@ export function buildScene({lite=false}={}){
     camera(rover,'Right',[-.1,.49,.66],[-.3,2,.05],78),
   ]);
   const chase=new T.PerspectiveCamera(42,1,.045,75);chase.up.set(0,0,1);
-  let viewAngle=.68,viewTilt=.36,viewDistance=3.3;
+  const armCamera=new T.PerspectiveCamera(38,1,.015,10);
+  armCamera.up.set(0,0,1);
+  const armCenter=V(.17,0,.44);
+  const armOrbit={angle:-1.25,tilt:.29,distance:1.62};
+  const driveOrbit={angle:.68,tilt:.36,distance:3.3};
+  function orbitView(view){return view==='arm'?armOrbit:driveOrbit;}
   const contexts=new WeakMap();
   const feedCameras=[...feeds.values()];
-  function renderCanvas(canvas,camera,size){
-    const cap=lite?(camera===chase?[960,540]:[320,240]):[1400,850];
+  function renderCanvas(canvas,camera,size,world=scene){
+    const cap=lite?([chase,armCamera].includes(camera)?[960,540]:[320,240]):[1400,850];
     const cw=canvas.clientWidth,ch=canvas.clientHeight;
     const scale=Math.min(1,cap[0]/Math.max(1,cw),cap[1]/Math.max(1,ch));
     const width=size?.[0]??Math.max(1,Math.round(cw*scale));
@@ -233,39 +293,69 @@ export function buildScene({lite=false}={}){
     if(width<5||height<5)return;
     if(renderer.domElement.width!==width||renderer.domElement.height!==height) renderer.setSize(width,height,false);
     if(camera.aspect!==width/height){camera.aspect=width/height;camera.updateProjectionMatrix();}
-    renderer.render(scene,camera);
+    renderer.render(world,camera);
     if(canvas.width!==width)canvas.width=width;
     if(canvas.height!==height)canvas.height=height;
     if(!contexts.has(canvas))contexts.set(canvas,canvas.getContext('2d',{alpha:false}));
     contexts.get(canvas).drawImage(renderer.domElement,0,0);
   }
+  function poseRover(state){
+    showTerrain(state.terrain);
+    const z=Number.isFinite(state.z)?state.z:0;
+    rover.position.set(state.x,state.y,z);
+    rover.rotation.set(state.body_roll??0,state.body_pitch??0,state.heading,'ZYX');
+    const samples=state.suspension?.travel_m;
+    const travel=Array.isArray(samples)&&samples.length===base.wheels.length&&samples.every(Number.isFinite)
+      ?samples:null;
+    base.wheels.forEach(({steer,roll,restZ},i)=>{
+      // Gazebo supplies an upward displacement from each CAD ride-height seat.
+      steer.position.z=restZ+(travel?.[i]??0);
+      steer.rotation.z=state.wheels[i].angle;
+      roll.rotation.y=state.wheels[i].roll??0;
+    });
+    poseArm(arm,state);
+    poseFingers(fingers,state.grip);
+    return z;
+  }
+  function drawArm(state,twin){
+    if(!detail||!twin?.clientWidth)return;
+    poseArm(detail.model,state);
+    detail.model.fixedGripper.visible=!detail.drawGripper(state);
+    // Widen the framing on narrow displays without moving the arm's base frame.
+    const distance=armOrbit.distance*Math.max(1,twin.clientHeight/twin.clientWidth);
+    const horizontal=distance*Math.cos(armOrbit.tilt);
+    armCamera.position.set(armCenter.x+horizontal*Math.cos(armOrbit.angle),
+      armCenter.y+horizontal*Math.sin(armOrbit.angle),armCenter.z+distance*Math.sin(armOrbit.tilt));
+    armCamera.lookAt(armCenter);
+    renderCanvas(twin,armCamera,undefined,armOnlyScene);
+  }
   return {
-    chain:arm.chain,ready:Promise.all([base.ready,arm.ready]),feeds,
+    chain:arm.chain,ready:base.ready,feeds,loadArm,
     capture(canvas,index){renderCanvas(canvas,feedCameras[index],[640,480]);},
-    orbit(dx,dy){viewAngle-=dx*.008;viewTilt=T.MathUtils.clamp(viewTilt+dy*.006,0,Math.PI/2-.0001);},
-    zoom(delta){viewDistance=T.MathUtils.clamp(viewDistance*Math.exp(delta*.001),1.1,8);},
-    draw(state,twin,cams){
-      showTerrain(state.terrain);
-      const z=Number.isFinite(state.z)?state.z:0;
-      rover.position.set(state.x,state.y,z);
-      rover.rotation.set(state.body_roll??0,state.body_pitch??0,state.heading,'ZYX');
-      base.wheels.forEach(({steer, roll}, i) => {
-        steer.rotation.z = state.wheels[i].angle;
-        roll.rotation.y = state.wheels[i].roll ?? 0;
-      });
-      arm.pivots.forEach((pivot,i)=>pivot.quaternion.setFromAxisAngle(arm.chain[i].axis,state.q[i]));
-      const articulated=drawGripper(state);
-      arm.fixedGripper.visible=!articulated;
-      fingers.forEach(([side,f])=>{
-        f.visible=!articulated;
-        if(!articulated)f.position.set(.065, side*(.016+.044*state.grip),0);
-      });
+    orbit(dx,dy,view){
+      const o=orbitView(view);
+      o.angle-=dx*.008;
+      o.tilt=T.MathUtils.clamp(o.tilt+dy*.006,0,Math.PI/2-.0001);
+    },
+    zoom(delta,view){
+      const o=orbitView(view);
+      o.distance=T.MathUtils.clamp(o.distance*Math.exp(delta*.001),
+        view==='arm'?.45:1.1,view==='arm'?3.6:8);
+    },
+    draw(state,twin,cams,view,streamFeeds){
+      if(view==='arm'){
+        if(streamFeeds)poseRover(state);
+        drawArm(state,twin);
+        return;
+      }
+      const z=poseRover(state);
       if(twin?.clientWidth){
-        const a=state.heading+viewAngle;
-        const horizontal = viewDistance * Math.cos(viewTilt);
-        chase.position.set(state.x + horizontal * Math.cos(a), state.y + horizontal * Math.sin(a),
-          z+.62+viewDistance*Math.sin(viewTilt));
-        chase.lookAt(state.x,state.y,z+.62);renderCanvas(twin,chase);
+        const a=state.heading+driveOrbit.angle;
+        const horizontal=driveOrbit.distance*Math.cos(driveOrbit.tilt);
+        chase.position.set(state.x+horizontal*Math.cos(a),state.y+horizontal*Math.sin(a),
+          z+.62+driveOrbit.distance*Math.sin(driveOrbit.tilt));
+        chase.lookAt(state.x,state.y,z+.62);
+        renderCanvas(twin,chase);
       }
       cams.forEach((canvas,name)=>{if(canvas.clientWidth)renderCanvas(canvas,feeds.get(name));});
     }

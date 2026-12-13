@@ -20,6 +20,7 @@ from std_msgs.msg import Float64
 from arm_0610_sdf import ContactProfile
 from compose_model import ARM_JOINTS, COMMANDS, STEER_JOINTS, WHEEL_JOINTS
 from gripper_operator import tool_target
+from suspension_feedback import suspension_state
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "operator-station" / "ros_sim"))
 from gateway import make_server, Gateway
@@ -168,6 +169,7 @@ class Controls(Node):
             "head_rad": float(head_rad) if math.isfinite(head_rad) else None,
             "jaw_slide_m": [float(left), float(right)] if grip_feedback is not None else None,
             "contact": contact,
+            "suspension": suspension_state(self.joints, self.velocities),
             "x": p.x, "y": p.y, "z": p.z,
             "body_roll": math.atan2(2*(o.w*o.x + o.y*o.z), 1-2*(o.x*o.x + o.y*o.y)),
             "body_pitch": math.asin(max(-1., min(1., 2*(o.w*o.y - o.z*o.x)))),

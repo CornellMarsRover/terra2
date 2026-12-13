@@ -99,7 +99,8 @@ def render_stl(src, out):
         mesh.write(struct.pack("<I", count))
 
 
-def compose(output: Path, dynamic=False, gripper_profile: Path | None = None) -> None:
+def compose(output: Path, dynamic=False, gripper_profile: Path | None = None,
+            suspension_profile: Path | None = None) -> None:
     if any(output.iterdir()):
         raise ValueError("Use an empty output directory")
     base = ET.parse(BASE / "rover_base.urdf").getroot()
@@ -188,6 +189,10 @@ def compose(output: Path, dynamic=False, gripper_profile: Path | None = None) ->
         install_gripper(model, output, ARM / "meshes" / "arm_0610_contact",
                         ContactProfile.read(gripper_profile), dynamic)
         visual_count += 3  # Replaces one fixed visual with four split ones.
+    if suspension_profile is not None:
+        from suspension_sdf import install_suspension
+
+        install_suspension(model, output, pose, suspension_profile, dynamic)
     joints = len(model.findall("./joint"))
     final = output / "terra_rover.sdf"
     ET.indent(sdf)
@@ -201,5 +206,7 @@ if __name__ == "__main__":
     cli.add_argument("--dynamic", action="store_true")
     cli.add_argument("--gripper-profile", type=Path,
                      help="opt-in uncalibrated ARM-0610 jaw-contact trial")
+    cli.add_argument("--suspension-profile", type=Path,
+                     help="opt-in CAD-derived sprung wheel and tire contact dynamics")
     args = cli.parse_args()
-    compose(args.output.resolve(strict=True), args.dynamic, args.gripper_profile)
+    compose(args.output.resolve(strict=True), args.dynamic, args.gripper_profile, args.suspension_profile)

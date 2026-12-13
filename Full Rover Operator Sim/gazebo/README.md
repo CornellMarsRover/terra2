@@ -384,3 +384,30 @@ positions. The rigid ground does not model sand sinkage. The
 [2027 URC Q&A](https://urc.marssociety.org/home/requirements-guidelines/qa)
 describes variable natural terrain, loose slopes and steep faces but does
 not specify the exact course or provide its surveyed surface.
+
+### Drive with the suspension workbench setup
+
+Build the operator station, then start this mode from the `gazebo` directory:
+
+```bash
+bash run_controls.sh --mdrs-suspension
+```
+
+Open the printed `?ros=1` URL. **Drive** uses a simplified arm and shows
+measured wheel travel when the suspension profile is active. **Arm** loads
+the detailed CAD and keeps the existing joint, IK, gripper and haptic controls.
+Add `TERRA_GZ_GRIPPER_PROFILE="$PWD/gripper_contact_trial.example.json"`
+if you also want the optional physical gripper profile.
+
+The spring and separate compression/rebound damping come from the earlier
+[standalone workbench](https://terra-suspension-3d.vercel.app/). The native model
+uses the CAD workbench's shock length and motion ratio against wheel travel,
+but approximates the wheel path as vertical. Each wheel responds to the
+Gazebo contact forces; no controller chooses a spring setting based on the
+terrain. This is a passive, uncalibrated model, not a verified hardware tune.
+Use a copy of `suspension_workbench.example.json` with
+`TERRA_GZ_SUSPENSION_PROFILE=/absolute/path/to/setup.json` for a comparison.
+Use the same terrain, speed and payload for each run. The default
+`--mdrs-web` still runs without the physical suspension profile. The optional physics profile
+uses a 2 ms step by default. For solver comparisons, keep the step fixed;
+`TERRA_GZ_SUSPENSION_STEP_S=.001` uses the more expensive 1 ms step.

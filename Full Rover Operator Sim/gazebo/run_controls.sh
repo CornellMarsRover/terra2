@@ -11,6 +11,11 @@ work=$(mktemp -d)
 jobs=()
 trap 'for pid in "${jobs[@]}"; do kill -TERM -- "-$pid" 2>/dev/null || true; done; wait || true; rm -rf -- "$work" "$ROS_HOME"' EXIT
 pilot=false
+if [[ "${1:-}" == "--mdrs-suspension" ]]; then
+    export TERRA_GZ_TERRAIN=mdrs-practice
+    export TERRA_GZ_SUSPENSION_PROFILE=${TERRA_GZ_SUSPENSION_PROFILE:-"$here/suspension_workbench.example.json"}
+    shift
+fi
 if [[ "${1:-}" == "--mdrs-web" ]]; then
     export TERRA_GZ_TERRAIN=mdrs-practice
     shift
@@ -45,7 +50,16 @@ gripper_profile=()
 if [[ -n "${TERRA_GZ_GRIPPER_PROFILE:-}" ]]; then
     gripper_profile=(--gripper-profile "$TERRA_GZ_GRIPPER_PROFILE")
 fi
-python3 "$here/compose_model.py" "$work" --dynamic "${gripper_profile[@]}"
+suspension_profile=()
+if [[ -n "${TERRA_GZ_SUSPENSION_PROFILE:-}" ]]; then
+    if [[ ! -r "$TERRA_GZ_SUSPENSION_PROFILE" ]]; then
+        echo "Suspension profile not readable: $TERRA_GZ_SUSPENSION_PROFILE" >&2
+        exit 2
+    fi
+    suspension_profile=(--suspension-profile "$TERRA_GZ_SUSPENSION_PROFILE")
+    export GZ_SIM_SYSTEM_PLUGIN_PATH="$work:$here${GZ_SIM_SYSTEM_PLUGIN_PATH:+:$GZ_SIM_SYSTEM_PLUGIN_PATH}"
+fi
+python3 "$here/compose_model.py" "$work" --dynamic "${gripper_profile[@]}" "${suspension_profile[@]}"
 
 world=empty.sdf
 render_opts=()
@@ -89,6 +103,31 @@ if (( ${#gripper_cameras[@]} )); then
     if [[ "$world" == empty.sdf ]]; then world="$work/terra_gripper_world.sdf"; fi
     python3 "$here/gripper_cameras.py" "$work/terra_rover.sdf" "$world"         "$TERRA_GZ_GRIPPER_CAMERAS" --width "${TERRA_GZ_GRIPPER_WIDTH:-320}"
     render_opts=(--headless-rendering)
+fi
+if (( ${#suspension_profile[@]} )); then
+    if [[ "$world" == empty.sdf ]]; then
+        world="$work/suspension_flat.sdf"
+        python3 "$here/make_world.py" "$world"
+    fi
+    # A 500 Hz native step is close to the workbench's 480 Hz integration
+    # and reduces per-step rigid-contact CPU cost on operator laptops.
+    python3 - "$world" "${TERRA_GZ_SUSPENSION_STEP_S:-.002}" <<'PY_STEP'
+import sys
+from xml.etree import ElementTree as ET
+path, raw = sys.argv[1:]
+step = float(raw)
+if not .001 <= step <= .0025:
+    raise SystemExit("Use a suspension physics step in the 1 to 2.5 ms range.")
+tree = ET.parse(path)
+physics = tree.find("./world/physics")
+if physics is None:
+    raise SystemExit("Suspension world lacks a physics profile.")
+size = physics.find("max_step_size")
+if size is None:
+    size = ET.SubElement(physics, "max_step_size")
+size.text = str(step)
+tree.write(path, encoding="utf-8", xml_declaration=True)
+PY_STEP
 fi
 gz sdf --check "$work/terra_rover.sdf"
 setsid "${server_env[@]}" gz sim -s -r -v 3 "${render_opts[@]}" "$world" >"$work/gazebo.log" 2>&1 &
@@ -178,6 +217,9 @@ if $camera_bench; then
     fi
     if [[ $result != 0 ]]; then tail -n 45 "$work"/{gazebo,bridge}.log; fi
     exit "$result"
+elif [[ "${1:-}" == "--suspension-smoke" ]]; then
+    (( ${#suspension_profile[@]} )) || { echo "Suspension smoke requires a profile"; exit 2; }
+    python3 "$here/test_suspension_live.py" || { tail -n 35 "$work/gazebo.log"; exit 1; }
 elif [[ "${1:-}" == "--steering-test" ]]; then
     python3 "$here/test_steering_live.py" "${@:2}"
 elif [[ "${1:-}" == "--benchmark" ]]; then

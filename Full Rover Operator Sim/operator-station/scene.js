@@ -459,7 +459,7 @@ export function buildScene({lite=false}={}){
     practiceTcp:angle=>padCenter.clone().sub(headHinge).applyAxisAngle(headAxis,angle).add(headHinge),
     resetRocks:()=>practice.reset(),
     heldRock:()=>practice.rocks.findIndex(rock=>rock.held),
-    practiceJawSlides,tofColor:()=>tofColor,
+    practiceJawSlides,practiceGraspOpening:practice.graspOpeningM,tofColor:()=>tofColor,
     capture(canvas,index){renderCanvas(canvas,feedCameras[index],[640,480]);},
     orbit(dx,dy,view){
       const o=orbitView(view);

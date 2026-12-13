@@ -6,7 +6,7 @@ export const TOF_CAUTION_M=.075;
 
 export function tofBand(distance,tip){
   if(!Number.isFinite(distance)||distance<0)return 'red';
-  if(distance<tip)return 'green';
+  if(distance<.75*tip)return 'green';
   return distance<=tip+TOF_CAUTION_M?'yellow':'red';
 }
 

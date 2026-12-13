@@ -39,16 +39,20 @@ export function clipAtFloor(chain,from,to,jawSlides=null) {
   const delta=to.map((n,i)=>n-from[i]);
   const count=Math.max(1,Math.ceil(Math.max(...delta.map(Math.abs))/.05));
   const at=t=>from.map((x,i)=>x+delta[i]*t);
-  const legal=v=>lowestEndEffector(chain,v,jawSlides)>=PRACTICE_FLOOR_Z+margin;
+  const clearance=v=>lowestEndEffector(chain,v,jawSlides)-(PRACTICE_FLOOR_Z+margin);
+  const legal=v=>clearance(v)>=0;
   for(let i=1;i<=count;i++){
     const next=at(i/count);
-    if(legal(next))continue;
+    const gap=clearance(next);
+    if(gap>=0)continue;
+    // Estimate the speed of the lowest CAD surface at first contact.
+    const downwardM=Math.max(0,(clearance(at((i-1)/count))-gap)*count);
     let lo=(i-1)/count,hi=i/count;
     for(let j=0;j<11;j++){
       const mid=(lo+hi)/2;
       if(legal(at(mid)))lo=mid;else hi=mid;
     }
-    return {motion:at(lo),blocked:true};
+    return {motion:at(lo),blocked:true,downwardM};
   }
   return {motion:to,blocked:false};
 }

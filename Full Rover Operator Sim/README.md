@@ -21,8 +21,9 @@ lower with **Z Up −**, close the jaws, then lift. Opening the jaws drops the
 rock. The upper-arm camera follows J4, the two wrist cameras follow the CAD head,
 and Rover front is a fixed
 practice view. **Reset rocks** restores the three starting positions.
-The **Gripper TOF** light below the Arm controls is green for a hit before
-the CAD jaw tips, yellow through 75 mm beyond them, and red otherwise.
+The **Gripper TOF** light below the Arm controls is green for a hit closer
+than 75% of the CAD jaw-tip distance, yellow from that cutoff through 75 mm
+beyond the tips, and red otherwise.
 It raycasts the practice rocks, rover, and ground from between the jaws.
 The mount and beam angle are estimates; the practice light is not hardware telemetry.
 
@@ -32,5 +33,8 @@ Loose rocks can be nudged by either jaw pad, the gripper base, or the tilting
 head. A rock is held when both pads reach it during closure. Each jaw stops at
 the rendered rock surface; the rock follows the wrist and falls after release.
 This uses convex CAD housing shapes and pad contact, not a friction solver.
-The practice base is stationary. This mode never sends arm motion to Gazebo and
-does not estimate contact force. Select **Gazebo arm** for the live arm controls.
+With **Rumble** on, a loaded grip gives a steady buzz and floor contact
+gives a short thump whose strength follows the approach speed. The pad load and
+current readouts are synthetic grip estimates; the ground thump is separate.
+The practice base is stationary and never sends arm motion to Gazebo.
+Select **Gazebo arm** for the live arm controls and Gazebo pad-force feedback.

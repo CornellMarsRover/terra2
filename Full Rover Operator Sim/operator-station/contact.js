@@ -1,4 +1,4 @@
-// Browser vibration is a fallback to the synthetic feedback published by Gazebo.
+// Short pulses refresh from fresh simulated load; impacts favor the strong motor.
 const PULSE_MS = 95;
 const REFRESH_MS = 65;
 
@@ -16,10 +16,10 @@ function actuator(pad) {
 export function supportsRumble(pad) {return Boolean(actuator(pad));}
 
 export function contactRumble() {
-  let applied=null,next=0,current=0;
+  let applied=null,next=0,current=0,impact=false;
   const ignore=()=>{};
   function stop(){
-    const motor=applied;applied=null;next=0;current=0;
+    const motor=applied;applied=null;next=0;current=0;impact=false;
     if(!motor)return;
     try{
       if(typeof motor.reset==='function') Promise.resolve(motor.reset()).catch(ignore);
@@ -33,12 +33,13 @@ export function contactRumble() {
       const amount=armed&&validContact(sample)?sample.rumble:0;
       if(!motor||!amount){stop();return;}
       if(applied&&applied!==motor)stop();
-      if(t<next&&Math.abs(amount-current)<.10)return;
-      applied=motor;current=amount;next=t+REFRESH_MS;
+      const hit=sample.kind==='impact';
+      if(t<next&&hit===impact&&Math.abs(amount-current)<.10)return;
+      applied=motor;current=amount;next=t+REFRESH_MS;impact=hit;
       try{
         if(typeof motor.playEffect==='function'){
           Promise.resolve(motor.playEffect('dual-rumble',{
-            duration:PULSE_MS,startDelay:0,weakMagnitude:amount,strongMagnitude:amount*.65
+            duration:PULSE_MS,startDelay:0,weakMagnitude:amount*(hit ? .27 : 1),strongMagnitude:amount*(hit ? 1 : .65)
           })).catch(ignore);
         }else Promise.resolve(motor.pulse(amount,PULSE_MS)).catch(ignore);
       }catch{}

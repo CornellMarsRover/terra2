@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {BoxGeometry,Mesh,PlaneGeometry,Quaternion,Vector3} from 'three';
 import {createPracticeTof,tofBand} from './practice-tof.js';
 
-test('range boundaries use the tip plane and the following 75 mm',()=>{
+test('green ends at 75% of tip range; yellow ends 75 mm beyond the tips',()=>{
   const tip=.055;
-  assert.deepEqual([.054999,tip,tip+.075,tip+.075001,Infinity,NaN,-1].map(d=>tofBand(d,tip)),
-    ['green','yellow','yellow','red','red','red','red']);
+  assert.deepEqual([tip*.75-.000001,tip*.75,tip,tip+.075,tip+.075001,Infinity,NaN,-1].map(d=>tofBand(d,tip)),
+    ['green','yellow','yellow','yellow','red','red','red','red']);
 });
 
 test('beam finds the nearest visible surface and follows head tilt',()=>{

@@ -48,7 +48,9 @@
   <div class="readout" id="tcp"></div>
   <section class="contact-panel" aria-label="Simulated contact feedback"><div class="contact-heading"><h3>Contact feedback</h3><label><input type="checkbox" id="rumble-enabled" checked> Rumble</label></div>
   <dl><div><dt>Pad load</dt><dd id="contact-force">—</dd></div><div><dt>Estimated current</dt><dd id="contact-current">—</dd></div></dl>
-  <p class="note" id="contact-status" role="status">Requires the Gazebo contact profile.</p></section></section>
+  <p class="note" id="contact-status" role="status">Requires the Gazebo contact profile.</p>
+  <div class="practice-actions"><button type="button" id="rumble-test">Test rumble</button><button type="button" id="rumble-usb" hidden>Enable DualSense USB</button></div>
+  <p class="note" id="rumble-result" role="status"></p></section></section>
   <section id="practice-tof" hidden aria-label="Gripper time of flight">
     <span class="eyebrow">GRIPPER TOF</span>
     <span id="tof-light" role="img" data-band="red" aria-label="No target in range"></span>

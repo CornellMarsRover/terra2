@@ -8,7 +8,7 @@ export function validContact(contact) {
     contact.rumble<=1;
 }
 
-function actuator(pad) {
+export function actuator(pad) {
   const motor=pad?.vibrationActuator??pad?.hapticActuators?.[0];
   return motor&&(typeof motor.playEffect==='function'||typeof motor.pulse==='function')?motor:null;
 }
@@ -16,10 +16,10 @@ function actuator(pad) {
 export function supportsRumble(pad) {return Boolean(actuator(pad));}
 
 export function contactRumble() {
-  let applied=null,next=0,current=0,impact=false;
+  let applied=null,device=null,next=0,current=0,impact=false;
   const ignore=()=>{};
   function stop(){
-    const motor=applied;applied=null;next=0;current=0;impact=false;
+    const motor=applied;applied=null;device=null;next=0;current=0;impact=false;
     if(!motor)return;
     try{
       if(typeof motor.reset==='function') Promise.resolve(motor.reset()).catch(ignore);
@@ -32,10 +32,11 @@ export function contactRumble() {
       const motor=actuator(pad);
       const amount=armed&&validContact(sample)?sample.rumble:0;
       if(!motor||!amount){stop();return;}
-      if(applied&&applied!==motor)stop();
+      const identity=Number.isInteger(pad.index)?pad.index+':'+(pad.id??''):motor;
+      if(applied&&device!==identity)stop();
       const hit=sample.kind==='impact';
       if(t<next&&hit===impact&&Math.abs(amount-current)<.10)return;
-      applied=motor;current=amount;next=t+REFRESH_MS;impact=hit;
+      applied=motor;device=identity;current=amount;next=t+REFRESH_MS;impact=hit;
       try{
         if(typeof motor.playEffect==='function'){
           Promise.resolve(motor.playEffect('dual-rumble',{

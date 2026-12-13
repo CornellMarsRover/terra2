@@ -36,5 +36,9 @@ This uses convex CAD housing shapes and pad contact, not a friction solver.
 With **Rumble** on, a loaded grip gives a steady buzz and floor contact
 gives a short thump whose strength follows the approach speed. The pad load and
 current readouts are synthetic grip estimates; the ground thump is separate.
+Use **Test rumble** to check the browser output. If standard rumble is silent
+on a wired DualSense in Chrome, select **Enable DualSense USB** and choose
+the controller. This gives the local page permission to write vibration
+commands directly; stick and button input still use the Gamepad API.
 The practice base is stationary and never sends arm motion to Gazebo.
 Select **Gazebo arm** for the live arm controls and Gazebo pad-force feedback.

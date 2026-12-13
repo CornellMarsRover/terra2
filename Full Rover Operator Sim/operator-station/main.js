@@ -2,7 +2,8 @@ import {Vector3} from 'three';
 import {rosClient} from './ros_client.js';
 import {suspensionSettings} from './suspension-settings.js';
 import {mergeSuspension} from './suspension-telemetry.js';
-import {contactRumble,supportsRumble,validContact} from './contact.js';
+import {actuator,contactRumble,supportsRumble,validContact} from './contact.js';
+import {DUALSENSE_USB,dualSenseRumble,isDualSense} from './dualsense-rumble.js';
 import {buildScene} from './scene.js';
 import mdrs from '../gazebo/terrain/mdrs/practice.json';
 import {ARM_FRONT,movePreview,previewGround} from './terrain_preview.js';
@@ -31,8 +32,57 @@ const ros=remote ? rosClient(feedback=>{
   rosCameras=feedback.cameras===true;
 }) : null;
 const rumble=contactRumble(),impact=practiceImpact();
-const rumbleEnabled=$('#rumble-enabled');
-rumbleEnabled.onchange=()=>{if(!rumbleEnabled.checked)rumble.stop();};
+const rumbleEnabled=$('#rumble-enabled'),rumbleResult=$('#rumble-result');
+let usb=null,usbMotor=null,testingMotor=null,testing=false;
+const sensedPad=()=>[...(navigator.getGamepads?.()??[])].find(p=>p?.mapping==='standard');
+const rumblePad=pad=>usb?.opened&&isDualSense(pad)
+  ?{index:pad.index,id:pad.id+' USB',vibrationActuator:usbMotor}:pad;
+function stopRumble(){
+  rumble.stop();
+  if(testingMotor?.reset)void Promise.resolve(testingMotor.reset()).catch(()=>{});
+  testingMotor=null;
+}
+rumbleEnabled.onchange=()=>{if(!rumbleEnabled.checked)stopRumble();};
+const usbButton=$('#rumble-usb');
+usbButton.hidden=!navigator.hid;
+navigator.hid?.addEventListener('disconnect',event=>{
+  if(event.device===usb){
+    stopRumble();usb=null;usbMotor=null;
+    usbButton.textContent='Enable DualSense USB';
+    rumbleResult.textContent='DualSense USB disconnected.';
+  }
+});
+async function testRumble(motor){
+  if(testing)return;
+  if(!motor){rumbleResult.textContent='Chrome has no rumble output for this gamepad. For a wired DualSense, enable USB above.';return;}
+  rumble.stop();testing=true;testingMotor=motor;
+  rumbleResult.textContent='Sending a full-strength test pulse…';
+  try{
+    if(motor.playEffect){
+      const status=await motor.playEffect('dual-rumble',{duration:450,startDelay:0,weakMagnitude:1,strongMagnitude:1});
+      if(status==='preempted')throw Error('Vibration was interrupted.');
+    }else await motor.pulse(1,450);
+    await new Promise(resolve=>setTimeout(resolve,450));
+    if(testingMotor===motor)rumbleResult.textContent='Test sent. Did you feel the pulse?';
+  }catch(error){
+    rumbleResult.textContent=(error.message||'Chrome rejected the pulse.')+' For a wired DualSense, try USB above.';
+  }finally{testing=false;testingMotor=null;}
+}
+$('#rumble-test').onclick=()=>void testRumble(actuator(rumblePad(sensedPad())));
+usbButton.onclick=async()=>{
+  if(testing)return;
+  usbButton.disabled=true;
+  try{
+    const [device]=await navigator.hid.requestDevice({filters:[DUALSENSE_USB]});
+    if(!device)return;
+    const motor=dualSenseRumble(device);
+    if(!device.opened)await device.open();
+    stopRumble();usb=device;usbMotor=motor;
+    usbButton.textContent='Reconnect DualSense USB';
+    await testRumble(motor);
+  }catch(error){rumbleResult.textContent=error.message||'Cannot open DualSense USB.';}
+  finally{usbButton.disabled=false;}
+};
 if(remote) $('#sim-label').textContent='GAZEBO PHYSICS';
 else $('#sim-label').textContent='BROWSER PREVIEW';
 const twin=$('#twin-canvas'), cams=new Map(), sliders=[];
@@ -81,7 +131,7 @@ alignButtons.forEach(button=>button.onclick=()=>{
 });
 $('#practice-reset').onclick=()=>{scene.resetRocks();alignPractice(1);};
 if(lite) $('#feed-panel').hidden=true;
-const clear=()=>{keys.clear();controller.stop();ros?.clear();rumble.stop();impact.clear();};
+const clear=()=>{keys.clear();controller.stop();ros?.clear();stopRumble();impact.clear();};
 const editingSetup=suspensionSettings($('#shock-setup'),remote,clear);
 const resetButton=$('#reset-position'), resetNote=$('#reset-note');
 let resettingPosition=false;
@@ -293,7 +343,8 @@ function update(t){
   const practice=inPractice();
   const load=practice?practiceGripLoad(scene.practiceGraspOpening(),gripActual):null;
   const sample=practice?(impact.sample(t)??load):state.contact;
-  rumble.update(t,pad,sample,active&&(practice||fresh)&&!result.locked&&mode==='arm'&&view==='arm'&&rumbleEnabled.checked);
+  const output=rumblePad(pad);
+  if(!testing)rumble.update(t,output,sample,active&&(practice||fresh)&&!result.locked&&mode==='arm'&&view==='arm'&&rumbleEnabled.checked);
   let out=result.out;
   if(active&&!pad&&keys.size&&mode==='drive'){
     const pressed=k=>+keys.has(k);
@@ -336,7 +387,7 @@ function update(t){
       const stroke=Number.isFinite(bump)?' / '+(bump>0?'+':'')+Math.round(bump*1000)+' mm':'';
       wheelRows[i].textContent=degrees(angle).toFixed(0)+'° / '+speed.toFixed(2)+' m/s'+stroke;
     });
-    toolFeedback(active,fresh,pad,load);
+    toolFeedback(active,fresh,output,load);
     const shown=armState();
     sliders.forEach(({input,output,angleDisplay},i)=>{
       input.disabled=!active||mode!=='arm';

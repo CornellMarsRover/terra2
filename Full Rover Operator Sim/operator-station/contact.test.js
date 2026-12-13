@@ -42,3 +42,15 @@ test('fallback pulse is zeroed on stop and does not rearm implicitly',()=>{
   assert.deepEqual(played,[[.5,95],[0,0]]);
   assert.equal(supportsRumble({hapticActuators:[]}),false);
 });
+
+test('fresh wrappers for one polled gamepad do not reset live rumble',()=>{
+  let resets=0,plays=0;
+  const onePad=()=>({index:0,id:'controller',vibrationActuator:{playEffect:()=>plays++,reset:()=>resets++}});
+  const r=contactRumble();
+  r.update(1,onePad(),sample,true);
+  r.update(16,onePad(),sample,true);
+  r.update(70,onePad(),sample,true);
+  assert.deepEqual([plays,resets],[2,0]);
+  r.update(75,null,null,false);
+  assert.equal(resets,1);
+});

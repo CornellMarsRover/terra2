@@ -138,11 +138,12 @@ for _ in $(seq 1 40); do
     sleep .25
 done
 if [[ -z $ready ]]; then cat "$work/gazebo.log"; exit 1; fi
-spawn=(-z .025)
+spawn_z=.025
+spawn_yaw=0
 if [[ "${TERRA_GZ_TERRAIN:-}" == mdrs && -f "$work/mdrs-runtime.json" ]]; then
-    spawn+=(-Y 2.3)
+    spawn_yaw=2.3
 fi
-ros2 run ros_gz_sim create -world empty -name terra_rover "${spawn[@]}" -file "$work/terra_rover.sdf"
+ros2 run ros_gz_sim create -world empty -name terra_rover -z "$spawn_z" -Y "$spawn_yaw" -file "$work/terra_rover.sdf"
 names=(joint_{1..6} {front_left,front_right,rear_left,rear_right}_{steer,wheel}_joint)
 # Gazebo supplies feedback; ROS publishes joint setpoints in the opposite direction.
 bridges=('/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock'
@@ -188,7 +189,7 @@ if $pilot; then
     wait -n "${jobs[@]}"
     exit $?
 fi
-setsid python3 "$here/operator_controls.py" --port "${TERRA_GZ_PORT:-4174}" "${gripper_profile[@]}" "${suspension_profile[@]}" &
+setsid python3 "$here/operator_controls.py" --port "${TERRA_GZ_PORT:-4174}" --spawn 0 0 "$spawn_z" "$spawn_yaw" "${gripper_profile[@]}" "${suspension_profile[@]}" &
 jobs+=($!)
 echo "Gazebo operator station at http://127.0.0.1:${TERRA_GZ_PORT:-4174}/?ros=1"
 if [[ "${TERRA_GZ_CONTACT_TARGET:-0}" == 1 ]]; then

@@ -16,6 +16,13 @@ shocks together in Gazebo without restarting. **Restore baseline** returns
 to the launch profile. Changes are session-only; tire properties and travel
 limits still come from the launch profile.
 
+The compliant profile also limits changes in commanded tire speed during
+normal driving. This avoids pitching the chassis with an instantaneous
+speed step. A stale command or explicit stop still sends zero immediately.
+
+**Drive / Reset position** stops drive input briefly and returns the rover to
+its launch position and heading. It keeps the world and current shock settings.
+
 The example is a starting point, not a calibrated ride setting. It includes
 10 N/mm shock spring rate, 19.21 mm preload, 400/650 N·s/m compression/rebound
 damping, and a 190/132 mm shock travel envelope. Positive wheel bump shortens

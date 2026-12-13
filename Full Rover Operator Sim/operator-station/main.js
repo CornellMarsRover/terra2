@@ -51,6 +51,31 @@ let view='drive',mode='drive',armView='ik',paused=false;
 if(lite) $('#feed-panel').hidden=true;
 const clear=()=>{keys.clear();controller.stop();ros?.clear();rumble.stop();};
 const editingSetup=suspensionSettings($('#shock-setup'),remote,clear);
+const resetButton=$('#reset-position'), resetNote=$('#reset-note');
+let resettingPosition=false;
+resetButton.onclick=async()=>{
+  if(resettingPosition)return;
+  clear();
+  resettingPosition=resetButton.disabled=true;
+  resetNote.textContent='Returning to start…';
+  try{
+    if(ros){
+      const reply=await fetch('./api/sim/reset-position',{method:'POST',
+        headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(7000)});
+      if(reply.status===404)throw Error('Restart this Gazebo session to use Reset position.');
+      const result=await reply.json();
+      if(!reply.ok||!result.ok)throw Error(result.error??'Position reset failed.');
+    }else{
+      Object.assign(state,{x:0,y:0,z:state.terrain==='mdrs-practice'?previewGround(mdrs,0,0):0,
+        heading:0,body_roll:0,body_pitch:0,twist:[0,0,0],wheels:swerve(idle()).modules});
+    }
+    resetNote.textContent='Back at the start.';
+  }catch(error){resetNote.textContent=error.message;}
+  finally{
+    clear();
+    resettingPosition=resetButton.disabled=false;
+  }
+};
 function pickView(next){
   view=next;$('main').dataset.view=next;
   $('#heading').textContent={drive:'Drive station',arm:'Arm station',cameras:'Camera wall'}[next];
@@ -145,7 +170,7 @@ function jog(values,roll=0,forearm=0,grip=0){
   state.grip=clamp(state.grip+grip,0,1);
 }
 function manualJog(delta, roll=0, forearm=0, grip=0) {
-  if (paused) return;
+  if (paused||resettingPosition) return;
   if (ros) ros.event({kind:'nudge',delta,roll,forearm,grip});
   else jog(delta,roll,forearm,grip);
 }
@@ -181,7 +206,7 @@ function update(t){
   const pads=[...(navigator.getGamepads?.()??[])].filter(Boolean);
   const pad=pads.find(p=>p.mapping==='standard');
   const fresh=Boolean(ros&&ros.fresh(t));
-  const active=!editingSetup()&&!paused&&!document.hidden&&document.hasFocus()&&(!ros||fresh);
+  const active=!resettingPosition&&!editingSetup()&&!paused&&!document.hidden&&document.hasFocus()&&(!ros||fresh);
   const result=controller.update(pad,active);
   if(mode!==result.mode){mode=result.mode;if(view!=='cameras')pickView(mode);}
   rumble.update(t,pad,state.contact,active&&fresh&&!result.locked&&mode==='arm'&&view==='arm'&&rumbleEnabled.checked);

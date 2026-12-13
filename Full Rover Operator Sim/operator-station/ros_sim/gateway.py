@@ -19,6 +19,7 @@ class Gateway:
     def __init__(self, state):
         self.lock = Lock()
         self.owner = None
+        self.resetting = False
         self.last = -1e9
         self.seq = -1
         self.input = EMPTY
@@ -36,6 +37,8 @@ class Gateway:
         if mode not in ("stop", "drive", "arm") or not isinstance(motion, dict) or not isinstance(events, list):
             return False
         with self.lock:
+            if self.resetting:
+                return False
             if client != self.owner:
                 if now - self.last < TIMEOUT:
                     return False
@@ -55,7 +58,7 @@ class Gateway:
     def take(self, now=None):
         now = monotonic() if now is None else now
         with self.lock:
-            if now - self.last >= TIMEOUT:
+            if self.resetting or now - self.last >= TIMEOUT:
                 self.events.clear()
                 self.frames.clear()
                 return "stop", EMPTY, [], {}
@@ -65,7 +68,25 @@ class Gateway:
             return result
 
 
-def make_server(gateway, port, dist=None, *, suspension=None):
+    def latest(self):
+        with self.lock:
+            return self.state
+
+    def reset_position(self, action):
+        with self.lock:
+            if self.resetting:
+                raise RuntimeError("The rover is already resetting.")
+            self.resetting = True
+            self.mode, self.input, self.last = "stop", EMPTY, -1e9
+            self.events.clear()
+        try:
+            action()
+        finally:
+            with self.lock:
+                self.resetting = False
+
+
+def make_server(gateway, port, dist=None, *, suspension=None, reset=None):
     dist = dist or Path(__file__).resolve().parents[1] / "dist"
     origin = f"http://127.0.0.1:{port}"
     host = f"127.0.0.1:{port}"
@@ -129,6 +150,18 @@ def make_server(gateway, port, dist=None, *, suspension=None):
                 except RuntimeError as error:
                     return self.answer(503, {"error": str(error)})
                 return self.answer(200, value)
+            if self.path == "/api/sim/reset-position":
+                if reset is None:
+                    return self.answer(404)
+                if length != 2 or self.headers.get_content_type() != "application/json":
+                    return self.answer(400)
+                if self.rfile.read(2) != b"{}":
+                    return self.answer(400)
+                try:
+                    gateway.reset_position(reset)
+                except RuntimeError as error:
+                    return self.answer(503, {"error": str(error)})
+                return self.answer(200, {"ok": True})
             if self.path == "/api/sim/input":
                 if not 0 < length <= 8192 or self.headers.get_content_type() != "application/json":
                     return self.answer(400)

@@ -20,6 +20,8 @@ from std_msgs.msg import Float64
 from arm_0610_sdf import ContactProfile
 from compose_model import ARM_JOINTS, COMMANDS, STEER_JOINTS, WHEEL_JOINTS
 from gripper_operator import tool_target
+from drive_ramp import ramp_wheels
+from position_reset import reset_pose
 from suspension_feedback import suspension_state
 from suspension_force import Profile
 from suspension_tuning import SuspensionTuning
@@ -30,7 +32,7 @@ from model import Sim, RADII
 
 
 class Controls(Node):
-    def __init__(self, gateway, pilot=False, gripper_profile=None):
+    def __init__(self, gateway, pilot=False, gripper_profile=None, compliant_drive=False):
         super().__init__("terra_gazebo_controls")
         self.gateway = gateway
         self.sim = Sim()  # target generation; never authoritative for position or velocity
@@ -40,6 +42,8 @@ class Controls(Node):
         self.odom = None
         self.was_ready = False
         self.last_mode = None
+        self.drive_speed = [0.] * len(WHEEL_JOINTS)
+        self.compliant_drive = compliant_drive
         self.command_pub = {j: self.create_publisher(Float64, f"/terra_gz/cmd/{j}", 5)
                            for j in COMMANDS}
         self.gripper_profile = gripper_profile
@@ -103,6 +107,7 @@ class Controls(Node):
         mode, raw, events, _ = self.gateway.take(now)
         ready = now - min(self.last_joint, self.last_odom) < .5
         if not ready:
+            self.drive_speed = [0.] * len(WHEEL_JOINTS)
             for name in WHEEL_JOINTS:
                 self.send(name, 0.)
             with self.gateway.lock:
@@ -143,18 +148,23 @@ class Controls(Node):
             # Open/close in arm mode, or use explicit arm nudge events.
             self.gripper_last_jog = now
             self.gripper_cmd.publish(Float64(data=lo + (hi - lo) * (1. - self.sim.grip)))
-        feedback = []
+        targets, steer_targets, feedback = [], [], []
         for m, steer, roll, radius in zip(
                 self.sim.modules, STEER_JOINTS, WHEEL_JOINTS, RADII, strict=True):
             a = self.joints[steer]
             error = math.remainder(m["angle"] - a, math.tau)
             # Taper wheel speed while the measured steering catches up.
-            speed = (m["speed"] / radius) * max(0., math.cos(error))**3
-            self.send(steer, a + error)
-            self.send(roll, speed)
+            targets.append(m["speed"] * max(0., math.cos(error))**3)
+            steer_targets.append(a + error)
             v = self.velocities.get(roll, 0.)
             feedback.append({"angle": a, "roll": self.joints[roll],
                              "speed": v * radius if math.isfinite(v) else 0.})
+        self.drive_speed = (ramp_wheels(self.drive_speed, targets, dt, mode == "drive")
+                            if self.compliant_drive else targets)
+        for steer, roll, angle, speed, radius in zip(
+                STEER_JOINTS, WHEEL_JOINTS, steer_targets, self.drive_speed, RADII, strict=True):
+            self.send(steer, angle)
+            self.send(roll, speed / radius)
         # Keep the last arm target in drive/stop instead of feeding measured jitter
         # back through a servo. Synchronize on first fresh data and on mode changes.
         for j, target in zip(ARM_JOINTS, self.sim.q, strict=True):
@@ -192,6 +202,7 @@ def main():
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--gripper-profile", type=Path)
     parser.add_argument("--suspension-profile", type=Path)
+    parser.add_argument("--spawn", type=float, nargs=4, default=(0.,0.,.025,0.))
     args = parser.parse_args()
     if args.pilot and os.environ.get("ROS_DOMAIN_ID") != "181":
         raise SystemExit("Native pilot requires isolated ROS domain 181.")
@@ -201,11 +212,13 @@ def main():
     server = None
     if not args.pilot:
         tuning = SuspensionTuning(Profile.read(args.suspension_profile)) if args.suspension_profile else None
-        server = make_server(gateway, args.port, suspension=tuning)
+        server = make_server(gateway, args.port, suspension=tuning,
+                             reset=lambda: reset_pose(args.spawn, gateway.latest))
         Thread(target=server.serve_forever, daemon=True).start()
     rclpy.init()
     profile = ContactProfile.read(args.gripper_profile) if args.gripper_profile else None
-    node = Controls(gateway, pilot=args.pilot, gripper_profile=profile)
+    node = Controls(gateway, pilot=args.pilot, gripper_profile=profile,
+                    compliant_drive=args.suspension_profile is not None)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):

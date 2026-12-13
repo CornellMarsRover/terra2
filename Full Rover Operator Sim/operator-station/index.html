@@ -46,6 +46,20 @@
     </div>
   </div>
   <div class="readout" id="tcp"></div>
+  <details id="advanced-arm" hidden>
+    <summary>Advanced arm</summary>
+    <div class="advanced-controls">
+      <label><input type="checkbox" id="arm-actuators"> Simulate actuators</label>
+      <label><input type="checkbox" id="output-encoder" disabled> Compensate gearbox play</label>
+      <label><input type="checkbox" id="attitude-hold"> Hold tool attitude</label>
+      <label><input type="checkbox" id="precision-clutch"> Precision (R1, 10%)</label>
+      <label><input type="checkbox" id="surface-pressure"> Gentle floor approach</label>
+      <label class="slider"><span>Floor force cap</span><input id="floor-cap" aria-label="Floor force cap" type="range" min="2" max="20" step="1" value="8"><output id="floor-cap-value">8 N</output></label>
+    </div>
+    <p class="note" id="advanced-state">Ideal kinematics. Actuator estimates are simulation only.</p>
+    <p class="note" id="advanced-load"></p>
+    <table id="actuator-readout" hidden><caption>Estimated actuator state</caption><thead><tr><th scope="col">Joint</th><th scope="col">Encoder</th><th scope="col">Current</th><th scope="col">Temp.</th></tr></thead><tbody></tbody></table>
+  </details>
   <section class="contact-panel" aria-label="Simulated contact feedback"><div class="contact-heading"><h3>Contact feedback</h3><label><input type="checkbox" id="rumble-enabled" checked> Rumble</label></div>
   <dl><div><dt>Pad load</dt><dd id="contact-force">—</dd></div><div><dt>Estimated current</dt><dd id="contact-current">—</dd></div></dl>
   <p class="note" id="contact-status" role="status">Requires the Gazebo contact profile.</p>

@@ -42,3 +42,21 @@ the controller. This gives the local page permission to write vibration
 commands directly; stick and button input still use the Gamepad API.
 The practice base is stationary and never sends arm motion to Gazebo.
 Select **Gazebo arm** for the live arm controls and Gazebo pad-force feedback.
+
+
+### Advanced arm in Chrome
+
+In **Arm / Rock practice**, open **Advanced arm**. The standard kinematic mode
+is unchanged. Turn on **Simulate actuators** to make the CAD pose follow the
+simulated gearbox output rather than jump to each new target. The joint table
+reports the estimated MA600 angle, motor current, and motor temperature. The
+bus readout changes with load. **Compensate gearbox play** uses the estimated
+output angle for a bounded position correction. These are not rover measurements.
+
+**Hold tool attitude** keeps the flange orientation during Cartesian nudges.
+Wrist/forearm trims still work and set a new attitude for the next translation.
+**Precision** (R1) scales jogs to 10%. **Gentle floor approach** slows downward
+motion near the CAD floor and caps the estimated normal load while pressing.
+The floor guard stays active. Gravity uses simulated link masses and centers of mass.
+Payload and floor reactions use assumed loads applied at the tool center.
+The existing standalone camera-aided estimator is not running in Chrome.

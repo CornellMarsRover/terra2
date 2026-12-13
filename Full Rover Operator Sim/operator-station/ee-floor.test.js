@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {Quaternion,Vector3} from 'three';
 import {clipAtFloor,lowestEndEffector,PRACTICE_FLOOR_Z,PRACTICE_READY} from './ee-floor.js';
 import {createRockPractice} from './rock-practice.js';
-import {fk,stepIK,jointBounds} from './arm.js';
+import {fk,stepIK,jointBounds,jogWithAttitude,toolReactionTorques,floorPressure} from './arm.js';
 import geo from '../0596 arm/arm_0596_description/meshes/arm_0610_contact/geometry.json' with {type:'json'};
 
 const urdf=readFileSync(new URL('../0596 arm/arm_0596_description/urdf/arm_0596.urdf',import.meta.url),'utf8');
@@ -70,4 +70,33 @@ test('a slight vertical stick input accumulates real motion instead of falling b
     assert(sign*(end.z-start.z)>.0065);
     assert(Math.hypot(end.x-start.x,end.y-start.y)<.00035);
   }
+});
+
+
+test('advanced Cartesian translation preserves wrist attitude in the CAD chain',()=>{
+  let q=PRACTICE_READY[1].slice();
+  const initial=fk(chain,q,tool),delta=new Vector3(0,0,.0015);
+  for(let n=0;n<20;n++){
+    const r=jogWithAttitude(chain,q,delta,initial.orientation,bounds,tool);
+    assert(!r.limited);
+    q=r.q;
+  }
+  const after=fk(chain,q,tool);
+  assert(after.point.distanceTo(initial.point.clone().addScaledVector(delta,20))<.003);
+  assert(after.orientation.angleTo(initial.orientation)<.002);
+  const impossible=jogWithAttitude(chain,q,new Vector3(10,0,0),initial.orientation,bounds,tool);
+  assert(impossible.limited);
+  assert.deepEqual(impossible.q,q);
+});
+
+test('floor load only develops on contact and respects the force cap',()=>{
+  assert.equal(floorPressure(0,.1,false,8,.1),0);
+  const load=floorPressure(0,.1,true,8,.1);
+  assert(load>6&&load<8);
+  assert(floorPressure(load,-.1,true,8,.1)<load*.15);
+  const q=PRACTICE_READY[1];
+  const positive=toolReactionTorques(chain,q,tool,8);
+  const negative=toolReactionTorques(chain,q,tool,-8);
+  assert(positive.some(n=>Math.abs(n)>.1));
+  assert(positive.every((n,i)=>Math.abs(n+negative[i])<1e-10));
 });

@@ -8,8 +8,9 @@ import {buildScene} from './scene.js';
 import mdrs from '../gazebo/terrain/mdrs/practice.json';
 import {ARM_FRONT,movePreview,previewGround} from './terrain_preview.js';
 import {advanceRoll,clamp,createController,idle,limits,swerve} from './controls.js';
-import {fk,jointBounds,stepIK} from './arm.js';
-import {clipAtFloor,PRACTICE_READY} from './ee-floor.js';
+import {fk,jointBounds,stepIK,jogWithAttitude,toolReactionTorques,armGravityTorques,floorPressure} from './arm.js';
+import {createArmActuator} from './arm-actuator.js';
+import {clipAtFloor,lowestEndEffector,PRACTICE_FLOOR_Z,PRACTICE_READY} from './ee-floor.js';
 import {practiceGripLoad,practiceImpact} from './practice-feedback.js';
 
 const $=s=>document.querySelector(s);
@@ -24,7 +25,27 @@ const remote=params.get('ros')==='1';
 const lite=params.get('quality')!=='full'&&params.get('lite')!=='0';
 state.terrain=remote||params.get('terrain')==='flat'?'flat':'mdrs-practice';
 const homeArm=(rock=1)=>({practice:true,q:PRACTICE_READY[rock].slice(),head_rad:0,grip:1,jaw_slide_m:[0,0],limited:false});
-const localArm=homeArm();
+const localArm=homeArm(),plant=createArmActuator(localArm.q);
+let commandQ=localArm.q.slice(),attitude=null,jogging=false,r1=false,groundForce=0;
+let actuatorSample=plant.sample();
+const motorToggle=$('#arm-actuators'),outputEncoder=$('#output-encoder'),attitudeToggle=$('#attitude-hold'),
+  precision=$('#precision-clutch'),surface=$('#surface-pressure'),floorCap=$('#floor-cap');
+const actuatorTable=$('#actuator-readout');
+const actuatorRows=['J1 · Base','J2 · Shoulder','J3 · Elbow','J4 · Forearm','J5 · Pitch','J6 · Wrist'].map(name=>{
+  const row=actuatorTable.tBodies[0].insertRow();
+  row.insertCell().textContent=name;
+  return Array.from({length:3},()=>row.insertCell());
+});
+function holdCommand(){
+  commandQ=localArm.q.slice();attitude=null;jogging=false;groundForce=0;
+  plant.reset(commandQ);actuatorSample=plant.sample();
+}
+motorToggle.onchange=()=>{
+  holdCommand();
+  actuatorTable.hidden=outputEncoder.disabled=!motorToggle.checked;
+};
+attitudeToggle.onchange=()=>{attitude=null;};
+floorCap.oninput=()=>{$('#floor-cap-value').textContent=floorCap.value+' N';};
 let practiceMode=true, gripActual=1, floorLimited=false;
 let rosCameras=false;
 const ros=remote ? rosClient(feedback=>{
@@ -124,14 +145,18 @@ const tofLight=$('#tof-light');
 const tofLabels={green:'Target closer than 75% of the jaw-tip distance',yellow:'Target between 75% of the jaw-tip distance and 7.5 cm past the tips',red:'No target in range'};
 const alignButtons=$$('[data-practice-rock]');
 function alignPractice(rock){
-  Object.assign(localArm,homeArm(rock));gripActual=1;floorLimited=false;clear();
+  Object.assign(localArm,homeArm(rock));gripActual=1;floorLimited=false;holdCommand();clear();
 }
 alignButtons.forEach(button=>button.onclick=()=>{
   if(!paused&&scene.heldRock()<0)alignPractice(Number(button.dataset.practiceRock));
 });
 $('#practice-reset').onclick=()=>{scene.resetRocks();alignPractice(1);};
 if(lite) $('#feed-panel').hidden=true;
-const clear=()=>{keys.clear();controller.stop();ros?.clear();stopRumble();impact.clear();};
+const clear=()=>{
+  keys.clear();controller.stop();ros?.clear();stopRumble();impact.clear();r1=false;
+  commandQ=localArm.q.slice();jogging=false;attitude=null;groundForce=0;
+  if(motorToggle.checked)plant.constrain?.(commandQ);
+};
 const editingSetup=suspensionSettings($('#shock-setup'),remote,clear);
 const resetButton=$('#reset-position'), resetNote=$('#reset-note');
 let resettingPosition=false;
@@ -163,7 +188,7 @@ function pickView(next){
   const practice=inPractice();
   $('main').dataset.practice=String(practice);
   $('#sim-label').textContent=practice?'ARM PRACTICE':remote?'GAZEBO PHYSICS':'BROWSER PREVIEW';
-  $('#practice-feeds').hidden=$('#rock-practice-controls').hidden=$('#practice-tof').hidden=!practice;
+  $('#practice-feeds').hidden=$('#rock-practice-controls').hidden=$('#practice-tof').hidden=$('#advanced-arm').hidden=!practice;
   $('#practice-source').setAttribute('aria-pressed',String(practiceMode));
   $('#live-source').setAttribute('aria-pressed',String(!practiceMode));
   const detailed=next==='arm';
@@ -210,8 +235,12 @@ scene.chain.forEach((joint,i)=>{
   input.oninput=()=>{if(!input.disabled&&!paused){const value=clamp(zero+rad(Number(input.value)),min,max);
     if(ros&&!inPractice())ros.event({kind:'fk',joint:i,value});
     else {
-      const pose=armState(), q=pose.q.slice();q[i]=value;
-      if(inPractice())movePractice(q);else pose.q=q;
+      const pose=armState(), q=(inPractice()&&motorToggle.checked?commandQ:pose.q).slice();q[i]=value;
+      if(inPractice()){
+        attitude=null;
+        if(motorToggle.checked)commandQ=q;
+        else movePractice(q);
+      }else pose.q=q;
       pose.limited=false;
     }}};
   sliders.push({input,output,angleDisplay});
@@ -229,12 +258,13 @@ function movePractice(q=localArm.q,head=localArm.head_rad,grip=gripActual,dt=.04
     floorLimited=true;
   }
   else if(changedPose)floorLimited=false;
+  return result.blocked;
 }
 const headTarget=$('#head-target'),gripTarget=$('#grip-target');
 headTarget.oninput=()=>{
   if(headTarget.disabled)return;
   const value=clamp(rad(Number(headTarget.value)),-Math.PI/2,0);
-  if(inPractice())movePractice(localArm.q,value);
+  if(inPractice()){movePractice(localArm.q,value);attitude=null;}
   else ros?.event({kind:'head',value});
 };
 gripTarget.oninput=()=>{
@@ -261,6 +291,16 @@ function toolFeedback(active,fresh,pad,load){
     feedbackLabel($('#contact-status'),source+' · '+haptic+'.');
     const held=scene.heldRock();
     alignButtons.forEach(button=>button.disabled=paused||held>=0);
+    actuatorTable.hidden=!motorToggle.checked;
+    feedbackLabel($('#advanced-state'),motorToggle.checked
+      ?'Simulated bus '+actuatorSample.busVolts.toFixed(1)+' V · estimated MA600 feedback'
+      :'Ideal kinematics. Actuator estimates are simulation only.');
+    feedbackLabel($('#advanced-load'),surface.checked||motorToggle.checked?'Estimated ground reaction '+groundForce.toFixed(1)+' N':'');
+    if(motorToggle.checked&&$('#advanced-arm').open)actuatorRows.forEach(([angle,current,temp],i)=>{
+      angle.textContent=degrees(actuatorSample.estimateQ[i]-bounds[i].zero).toFixed(2)+'°';
+      current.textContent=Math.abs(actuatorSample.currentA[i]).toFixed(2)+' A';
+      temp.textContent=actuatorSample.temperatureC[i].toFixed(1)+' °C';
+    });
     feedbackLabel($('#practice-status'),floorLimited?'Ground contact. Raise the tool to continue.':localArm.limited?'Arm reach limit. Move inward or change the wrist angle.':held<0?'Open above a rock, lower the jaws, then close.':'Rock '+(held+1)+' held. Lift or open to release.');
     return;
   }
@@ -293,9 +333,28 @@ function jog(values,roll=0,forearm=0,grip=0,dt=.04){
   if(paused)return;
   const pose=armState();
   if(values.some(Boolean)||roll||forearm){
-    const tool=inPractice()?scene.practiceTcp(localArm.head_rad):null;
-    const result=stepIK(scene.chain,pose.q,new Vector3(...values),roll,forearm,bounds,tool);
-    if(inPractice())movePractice(result.q,localArm.head_rad,gripActual,dt);else pose.q=result.q;
+    const practice=inPractice(),dynamic=practice&&motorToggle.checked;
+    const tool=practice?scene.practiceTcp(localArm.head_rad):null;
+    const seed=dynamic?commandQ:pose.q;
+    const delta=new Vector3(...values);
+    if(practice&&precision.checked){delta.multiplyScalar(.10);roll*=.10;forearm*=.10;}
+    if(practice&&surface.checked&&delta.z<0){
+      const gap=lowestEndEffector(scene.chain,[...pose.q,pose.head_rad,gripActual],scene.practiceJawSlides)-PRACTICE_FLOOR_Z;
+      if(gap<.025)delta.z*=clamp(gap/.025,.18,1);
+    }
+    const maintain=practice&&attitudeToggle.checked&&!roll&&!forearm;
+    if(maintain&&!attitude)attitude=fk(scene.chain,seed).orientation;
+    if(!maintain)attitude=null;
+    const result=maintain?jogWithAttitude(scene.chain,seed,delta,attitude,bounds,tool)
+      :stepIK(scene.chain,seed,delta,roll,forearm,bounds,tool);
+    if(dynamic){
+      // Limit joystick setpoint lead; repeated input cannot queue a long move.
+      const lead=.16;
+      if(result.q.every((q,i)=>Math.abs(q-pose.q[i])<=lead||Math.abs(q-pose.q[i])<=Math.abs(seed[i]-pose.q[i]))){
+        commandQ=result.q;
+      }
+    }else if(practice)movePractice(result.q,localArm.head_rad,gripActual,dt);
+    else pose.q=result.q;
     pose.limited=result.limited;
   }
   pose.grip=clamp(pose.grip+grip,0,1);
@@ -354,8 +413,31 @@ function update(t){
   }
   if(inPractice()){
     if(ros)void ros.update(t,'stop',idle());
+    const pressed=Boolean(active&&!result.locked&&pad?.buttons?.[5]?.pressed);
+    if(pressed&&!r1)precision.checked=!precision.checked;
+    r1=pressed;
+    const stick=Boolean(out.dx||out.dy||out.dz||out.roll||out.forearm);
+    if(motorToggle.checked&&jogging&&!stick){commandQ=localArm.q.slice();attitude=null;}
+    jogging=stick;
     jog([out.dx*dt,out.dy*dt,out.dz*dt],out.roll*dt,out.forearm*dt,out.grip*dt,dt);
-    if(!paused&&localArm.grip!==gripActual)movePractice(localArm.q,localArm.head_rad,gripActual+clamp(localArm.grip-gripActual,-dt,dt),dt);
+    if(active&&dt>0){
+      const tool=scene.practiceTcp(localArm.head_rad);
+      const gap=lowestEndEffector(scene.chain,[...localArm.q,localArm.head_rad,gripActual],scene.practiceJawSlides)-PRACTICE_FLOOR_Z;
+      const touch=floorLimited&&gap<.0015;
+      groundForce=floorPressure(groundForce,-out.dz*(precision.checked ? .10 : 1),touch,surface.checked?+floorCap.value:20,dt);
+      const requestedGrip=gripActual+clamp(localArm.grip-gripActual,-dt,dt);
+      if(motorToggle.checked){
+        const loadsNm=armGravityTorques(scene.chain,localArm.q,tool,scene.heldRock()>=0);
+        if(groundForce>.01)toolReactionTorques(scene.chain,localArm.q,tool,groundForce)
+          .forEach((n,i)=>loadsNm[i]+=n);
+        const next=plant.step({targetQ:commandQ,dt,loadsNm,bounds,outputFeedback:outputEncoder.checked});
+        if(movePractice(next.q,localArm.head_rad,requestedGrip,dt)){
+          commandQ=localArm.q.slice();
+          plant.constrain?.(commandQ);
+        }
+        actuatorSample=plant.sample();
+      }else if(requestedGrip!==gripActual)movePractice(localArm.q,localArm.head_rad,requestedGrip,dt);
+    }
   }else if(ros){
     void ros.update(t,active?mode:'stop',out);
   }else{
@@ -391,7 +473,7 @@ function update(t){
     const shown=armState();
     sliders.forEach(({input,output,angleDisplay},i)=>{
       input.disabled=!active||mode!=='arm';
-      if(document.activeElement!==input)input.value=angleDisplay(shown.q[i]);
+      if(document.activeElement!==input)input.value=angleDisplay(practice&&motorToggle.checked?commandQ[i]:shown.q[i]);
       output.textContent=angleDisplay(shown.q[i]).toFixed(1)+'°';
     });
     const tip=fk(scene.chain,shown.q,inPractice()?scene.practiceTcp(localArm.head_rad):null).point.toArray().map(x=>x.toFixed(3));

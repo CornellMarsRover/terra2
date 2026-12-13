@@ -3,6 +3,11 @@ import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import urdf from '../0596 arm/arm_0596_description/urdf/arm_0596.urdf?raw';
 import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
 import {moduleNames, roverGeometry} from './controls.js';
+import gripperGeometry from '../0596 arm/arm_0596_description/meshes/arm_0610_contact/geometry.json';
+import gripperBase from '../0596 arm/arm_0596_description/meshes/arm_0610_contact/arm_0610_base.stl?url';
+import gripperHead from '../0596 arm/arm_0596_description/meshes/arm_0610_contact/arm_0610_head.stl?url';
+import gripperLeft from '../0596 arm/arm_0596_description/meshes/arm_0610_contact/arm_0610_left.stl?url';
+import gripperRight from '../0596 arm/arm_0596_description/meshes/arm_0610_contact/arm_0610_right.stl?url';
 
 const meshFiles = import.meta.glob('../drives/rover_base_description/meshes/*.obj',
   {eager: true, query: '?url', import: 'default'});
@@ -79,6 +84,8 @@ function makeArm(root,lite){
     parent=joint.querySelector('child').getAttribute('link');links.set(parent,pivot);
     chain.push({offset,frame,axis,name:joint.getAttribute('name')});
   }
+  const tip=links.get('wrist_flange'),fixedGripper=new T.Group();
+  tip.add(fixedGripper);
   const pending=[],loader=new STLLoader(),loaded=new Map();
   for(const link of xml.querySelectorAll('link')){
     const group=links.get(link.getAttribute('name'));
@@ -97,11 +104,46 @@ function makeArm(root,lite){
         const m=new T.Mesh(g,material);
         const o=visual.querySelector('origin');
         m.position.set(...xyz(o,'xyz')); m.quaternion.copy(rot(xyz(o,'rpy')));
-        m.scale.set(...xyz(model,'scale','1 1 1'));group.add(m);
+        m.scale.set(...xyz(model,'scale','1 1 1'));
+        (name==='arm_0610_gripper.stl'?fixedGripper:group).add(m);
       }));
     }
   }
-  return {chain,pivots,tip:links.get('wrist_flange'),ready:Promise.all(pending)};
+  return {chain,pivots,tip,fixedGripper,ready:Promise.all(pending)};
+}
+
+function makeContactGripper(tip){
+  const shell=new T.Group(),head=new T.Group(),neutral=new T.Group();
+  const jaws=[new T.Group(),new T.Group()];
+  const hinge=V(...gripperGeometry.head_pivot_wrist_m);
+  const axis=V(...gripperGeometry.head_axis_wrist).normalize();
+  const slide=V(...gripperGeometry.axes_flange.map(row=>row[1])).normalize();
+  const material=new T.MeshStandardMaterial({color:new T.Color(.12,.27,.69),roughness:.62});
+  head.position.copy(hinge);
+  // Gazebo's meshes share wrist-zero coordinates, not hinge-local coordinates.
+  neutral.position.copy(hinge).negate();
+  neutral.add(...jaws);head.add(neutral);shell.add(head);tip.add(shell);
+  shell.visible=false;
+  let requested=false,loaded=false;
+  return state=>{
+    const travel=state.jaw_slide_m;
+    const available=Number.isFinite(state.head_rad)&&Array.isArray(travel)&&
+      travel.length===2&&travel.every(Number.isFinite);
+    if(available&&!requested){
+      requested=true;
+      const loader=new STLLoader();
+      const assets=[[shell,gripperBase],[neutral,gripperHead],[jaws[0],gripperLeft],[jaws[1],gripperRight]];
+      Promise.all(assets.map(([,file])=>loader.loadAsync(file))).then(geometry=>{
+        assets.forEach(([group],i)=>group.add(new T.Mesh(geometry[i],material)));
+        loaded=true;
+      }).catch(err=>console.warn('Articulated gripper mesh load failed',err));
+    }
+    shell.visible=available&&loaded;
+    if(!shell.visible)return false;
+    head.quaternion.setFromAxisAngle(axis,state.head_rad);
+    jaws.forEach((jaw,i)=>jaw.position.copy(slide).multiplyScalar(i===0?travel[i]:-travel[i]));
+    return true;
+  };
 }
 export function buildScene({lite=false}={}){
   const renderer=new T.WebGLRenderer({antialias:!lite, powerPreference:'high-performance'});
@@ -124,6 +166,7 @@ export function buildScene({lite=false}={}){
   armRoot.rotation.z = roverGeometry.arm_mount_yaw;
   rover.add(armRoot);
   const arm=makeArm(armRoot,lite);
+  const drawGripper=makeContactGripper(arm.tip);
   const fingers=[-1,1].map(i=>{
     const m=mesh(new T.BoxGeometry(.085,.014,.022),0xd8a978);arm.tip.add(m);return [i,m];
   });
@@ -170,7 +213,12 @@ export function buildScene({lite=false}={}){
         roll.rotation.y = state.wheels[i].roll ?? 0;
       });
       arm.pivots.forEach((pivot,i)=>pivot.quaternion.setFromAxisAngle(arm.chain[i].axis,state.q[i]));
-      fingers.forEach(([side,f])=>f.position.set(.065, side*(.016+.044*state.grip),0));
+      const articulated=drawGripper(state);
+      arm.fixedGripper.visible=!articulated;
+      fingers.forEach(([side,f])=>{
+        f.visible=!articulated;
+        if(!articulated)f.position.set(.065, side*(.016+.044*state.grip),0);
+      });
       if(twin?.clientWidth){
         const a=state.heading+viewAngle;
         const horizontal = viewDistance * Math.cos(viewTilt);

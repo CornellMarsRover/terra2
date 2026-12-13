@@ -1,5 +1,6 @@
 import {Vector3} from 'three';
 import {rosClient} from './ros_client.js';
+import {contactRumble,supportsRumble,validContact} from './contact.js';
 import {buildScene} from './scene.js';
 import {advanceRoll,clamp,createController,idle,limits,swerve} from './controls.js';
 import {fk,jointBounds,stepIK} from './arm.js';
@@ -15,7 +16,13 @@ const params=new URLSearchParams(location.search);
 const remote=params.get('ros')==='1';
 const lite=params.get('lite')==='1';
 let rosCameras=false;
-const ros=remote ? rosClient(feedback=>{Object.assign(state,feedback);rosCameras=feedback.cameras===true;}) : null;
+const ros=remote ? rosClient(feedback=>{
+  Object.assign(state,feedback,{contact:feedback.contact??null,head_rad:feedback.head_rad??null,jaw_slide_m:feedback.jaw_slide_m??null});
+  rosCameras=feedback.cameras===true;
+}) : null;
+const rumble=contactRumble();
+const rumbleEnabled=$('#rumble-enabled');
+rumbleEnabled.onchange=()=>{if(!rumbleEnabled.checked)rumble.stop();};
 if(remote) $('#sim-label').textContent='ROS SIM ONLY';
 const twin=$('#twin-canvas'), cams=new Map(), sliders=[];
 let scene;
@@ -36,7 +43,7 @@ const wheelRows=['Front left','Front right','Rear left','Rear right'].map(name=>
 });
 let view='drive',mode='drive',armView='ik',paused=false;
 if(lite) $('#feed-panel').hidden=true;
-const clear=()=>{keys.clear();controller.stop();ros?.clear();};
+const clear=()=>{keys.clear();controller.stop();ros?.clear();rumble.stop();};
 function pickView(next){
   view=next;$('main').dataset.view=next;
   $('#heading').textContent={drive:'Drive station',arm:'Arm station',cameras:'Camera wall'}[next];
@@ -67,12 +74,48 @@ scene.chain.forEach((joint,i)=>{
   const angleDisplay=q=>degrees(q-zero);
   const input=document.createElement('input');Object.assign(input,{type:'range',min:String(Math.round(angleDisplay(min))),max:String(Math.round(angleDisplay(max))),step:'.25',value:String(angleDisplay(state.q[i]))});input.dataset.manual='';
   input.setAttribute('aria-label',labels[i]+' degrees');
-  const output=document.createElement('output');row.append(label,input,output);$('#fk').append(row);
-  input.oninput=()=>{if(!paused){const value=clamp(zero+rad(Number(input.value)),min,max);
+  const output=document.createElement('output');row.append(label,input,output);$('#arm-joints').append(row);
+  input.oninput=()=>{if(!input.disabled&&!paused){const value=clamp(zero+rad(Number(input.value)),min,max);
     if(ros)ros.event({kind:'fk',joint:i,value});
     else {state.q[i]=value;state.limited=false;}}};
   sliders.push({input,output,angleDisplay});
 });
+const headTarget=$('#head-target'),gripTarget=$('#grip-target');
+headTarget.oninput=()=>{
+  if(!headTarget.disabled)ros?.event({kind:'head',value:clamp(rad(Number(headTarget.value)),-Math.PI/2,0)});
+};
+gripTarget.oninput=()=>{
+  if(!gripTarget.disabled)ros?.event({kind:'grip',value:clamp(Number(gripTarget.value)/100,0,1)});
+};
+function feedbackLabel(element,label){
+  if(element.textContent!==label)element.textContent=label;
+}
+function toolFeedback(active,fresh,pad){
+  const installed=fresh&&Number.isFinite(state.head_rad)&&Number.isFinite(state.grip);
+  headTarget.disabled=gripTarget.disabled=!active||mode!=='arm'||!installed;
+  if(installed){
+    if(document.activeElement!==headTarget)headTarget.value=degrees(state.head_rad);
+    if(document.activeElement!==gripTarget)gripTarget.value=state.grip*100;
+    $('#head-angle').textContent=degrees(state.head_rad).toFixed(1)+'°';
+    $('#jaw-opening').textContent=Math.round(state.grip*100)+'%';
+  }else{
+    $('#head-angle').textContent='—';$('#jaw-opening').textContent='—';
+  }
+  feedbackLabel($('#effector-status'),ros&&!fresh?'Waiting for Gazebo feedback.':
+    installed?'Measured joint position and jaw opening.':'Requires the Gazebo gripper profile.');
+  const live=fresh&&validContact(state.contact);
+  $('#contact-force').textContent=live?state.contact.force_n.toFixed(1)+' N':'—';
+  $('#contact-current').textContent=live?state.contact.current_a.toFixed(2)+' A':'—';
+  let message;
+  if(ros&&!fresh)message='Gazebo connection stale. Rumble is off.';
+  else if(!state.contact)message='Requires the Gazebo contact profile.';
+  else if(!live)message='No fresh pad contact. Rumble is off.';
+  else if(!rumbleEnabled.checked)message='Simulated load and current. Rumble is off.';
+  else if(!pad)message='Simulated load and current. Connect a gamepad for rumble.';
+  else if(!supportsRumble(pad))message='Gamepad vibration is unavailable in this browser.';
+  else message='Simulated load and current. Rumble is ready in Arm mode.';
+  feedbackLabel($('#contact-status'),message);
+}
 function jog(values,roll=0,forearm=0,grip=0){
   if(paused)return;
   if(values.some(Boolean)||roll||forearm){
@@ -117,9 +160,11 @@ function update(t){
   update.previous=t;
   const pads=[...(navigator.getGamepads?.()??[])].filter(Boolean);
   const pad=pads.find(p=>p.mapping==='standard');
-  const active=!paused&&!document.hidden&&document.hasFocus()&&(!ros||ros.fresh(t));
+  const fresh=Boolean(ros&&ros.fresh(t));
+  const active=!paused&&!document.hidden&&document.hasFocus()&&(!ros||fresh);
   const result=controller.update(pad,active);
   if(mode!==result.mode){mode=result.mode;if(view!=='cameras')pickView(mode);}
+  rumble.update(t,pad,state.contact,active&&fresh&&!result.locked&&mode==='arm'&&view==='arm'&&rumbleEnabled.checked);
   let out=result.out;
   if(active&&!pad&&keys.size&&mode==='drive'){
     const pressed=k=>+keys.has(k);
@@ -148,7 +193,9 @@ function update(t){
     hud.vy.textContent=vy.toFixed(2)+' m/s';
     hud.yaw.textContent=degrees(w).toFixed(1)+'°/s';
     state.wheels.forEach(({angle,speed},i)=>wheelRows[i].textContent=degrees(angle).toFixed(0)+'° / '+speed.toFixed(2)+' m/s');
+    toolFeedback(active,fresh,pad);
     sliders.forEach(({input,output,angleDisplay},i)=>{
+      input.disabled=!active||mode!=='arm';
       if(document.activeElement!==input)input.value=angleDisplay(state.q[i]);
       output.textContent=angleDisplay(state.q[i]).toFixed(1)+'°';
     });

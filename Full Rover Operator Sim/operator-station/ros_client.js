@@ -10,12 +10,13 @@ export function rosClient(consume) {
     clear() { events = []; },
     event(event) {
       if (event.kind === 'fk') events = events.filter(x => x.kind !== 'fk' || x.joint !== event.joint);
+      if (event.kind==='head'||event.kind==='grip') events=events.filter(x=>x.kind!==event.kind);
       if (events.length < 16) events.push(event);
     },
     async update(t, mode, motion) {
       if (busy || t - lastSend < 45) return;
       busy = true; lastSend = t;
-      const pending = events; events = [];
+      const pending = mode==='arm'?events:[]; events = [];
       try {
         // A timed-out one-shot is dropped, never replayed.
         const signal = AbortSignal.timeout(700);

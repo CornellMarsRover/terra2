@@ -49,7 +49,12 @@ class GripperSdfTests(unittest.TestCase):
             self.assertEqual(head.get("type"),"revolute")
             self.assertAlmostEqual(float(head.findtext("axis/limit/lower")), -np.pi/2)
             self.assertEqual(float(head.findtext("axis/limit/upper")), 0.)
-            self.assertEqual({x.findtext("topic") for x in self.model.findall("plugin")},
+            self.assertIsNotNone(self.model.find("plugin[@name='gz::sim::systems::Contact']"))
+            for side in ("left","right"):
+                contact = self.model.find(f"link[@name='arm_0610_{side}']/sensor/contact")
+                self.assertEqual(contact.findtext("collision"),f"arm_0610_{side}_pad")
+                self.assertEqual(contact.findtext("topic"),f"/terra_gz/gripper/contact/{side}")
+            self.assertEqual({x.findtext("topic") for x in self.model.findall("plugin") if x.find("topic") is not None},
                              {"/terra_gz/gripper/travel_m","/terra_gz/gripper/head_rad"})
 
     def test_disabled_for_static_terrain(self):

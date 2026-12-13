@@ -110,7 +110,9 @@ for index in "${gripper_cameras[@]}"; do
 done
 if (( ${#gripper_profile[@]} )); then
     bridges+=('/terra_gz/gripper/travel_m@std_msgs/msg/Float64]gz.msgs.Double'
-              '/terra_gz/gripper/head_rad@std_msgs/msg/Float64]gz.msgs.Double')
+              '/terra_gz/gripper/head_rad@std_msgs/msg/Float64]gz.msgs.Double'
+              '/terra_gz/gripper/contact/left@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts'
+              '/terra_gz/gripper/contact/right@ros_gz_interfaces/msg/Contacts[gz.msgs.Contacts')
 fi
 if [[ -n "${TERRA_GZ_CAPTURE:-}" ]]; then
     bridges+=('/terra_gz/preview@sensor_msgs/msg/Image[gz.msgs.Image')
@@ -141,6 +143,18 @@ fi
 setsid python3 "$here/operator_controls.py" --port "${TERRA_GZ_PORT:-4174}" "${gripper_profile[@]}" &
 jobs+=($!)
 echo "Gazebo operator station at http://127.0.0.1:${TERRA_GZ_PORT:-4174}/?ros=1"
+if [[ "${TERRA_GZ_CONTACT_TARGET:-0}" == 1 ]]; then
+    (( ${#gripper_profile[@]} )) || { echo "Contact practice requires TERRA_GZ_GRIPPER_PROFILE"; exit 2; }
+    ready=
+    for _ in $(seq 1 60); do
+        if curl -fsS --max-time 1 "http://127.0.0.1:${TERRA_GZ_PORT:-4174}/api/sim/state" 2>/dev/null |
+            grep -q '"backend": "gazebo"'; then ready=true; break; fi
+        sleep .25
+    done
+    if [[ -z $ready ]]; then echo "Timed out waiting for live operator feedback"; exit 2; fi
+    sleep 1
+    python3 "$here/contact_practice.py" "$work/arm0610_contact_specimen.sdf"
+fi
 if $camera_bench; then
     result=0
     if [[ "${TERRA_GZ_TERRAIN:-}" == mdrs ]]; then

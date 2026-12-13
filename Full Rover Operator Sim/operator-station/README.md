@@ -83,3 +83,16 @@ python3 ros_sim/smoke_graph.py --no-cameras
 python3 ros_sim/smoke_graph.py
 python3 -m unittest discover -s ros_sim -v
 ```
+
+### Arm contact controls in the operator station
+
+Run the [Gazebo contact profile](../gazebo/README.md#arm-0617-camera-pair) and
+open the operator station with `?ros=1`. Select **Arm → FK · Joints** for all
+six arm joints, head tilt, and jaw opening. The Cartesian buttons and
+controller mode remain available in **IK · Cartesian**.
+
+**Contact feedback** shows the larger simulated pad load and estimated motor current.
+With **Rumble** checked and a compatible gamepad connected, contact produces
+vibration in the focused Arm view. Stale feedback, pausing, switching
+views, hiding the page, or disconnecting the gamepad stops vibration.
+The current estimate is not measured hardware current.

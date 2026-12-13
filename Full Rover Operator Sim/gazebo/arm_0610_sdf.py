@@ -101,6 +101,9 @@ def install_gripper(model, output, source, profile, dynamic):
     add_controller(model, head_name+"_tilt", "/terra_gz/gripper/head_rad", profile.head_torque_limit_nm,
                    kp=40., kd=2.)
 
+    # The opt-in model needs the Contact system when spawned in empty.sdf.
+    add(model, "plugin", name="gz::sim::systems::Contact",
+        filename="gz-sim-contact-system")
     for side, sign in (("left", -1), ("right", 1)):
         name = f"arm_0610_{side}"
         link = add(model, "link", name=name)
@@ -121,6 +124,12 @@ def install_gripper(model, output, source, profile, dynamic):
         friction = add(add(add(collision, "surface"), "friction"), "ode")
         add(friction, "mu", profile.friction)
         add(friction, "mu2", profile.friction)
+        sensor = add(link, "sensor", name=f"{name}_contact", type="contact")
+        add(sensor, "always_on", "true")
+        contact = add(sensor, "contact")
+        add(contact, "collision", name+"_pad")
+        # Harmonic Contact reads the nested topic, not sensor/topic.
+        add(contact, "topic", f"/terra_gz/gripper/contact/{side}")
 
         joint = add(model, "joint", name=name+"_slide", type="prismatic")
         add(joint, "parent", head_name)

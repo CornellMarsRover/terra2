@@ -332,3 +332,24 @@ With the contact profile enabled, the operator station's gripper input
 The displayed open percentage is measured from both simulated jaw joints.
 The ROS head command is separate from the six arm joints. Camera images
 are also available in a ROS image viewer, for example `rqt_image_view`.
+
+### Contact practice and controller feedback
+
+Build the web operator station once with `npm ci && npm run build` in
+`../operator-station`. From this directory start the isolated scene:
+
+```bash
+TERRA_GZ_GRIPPER_PROFILE="$PWD/gripper_contact_trial.example.json" \
+TERRA_GZ_CONTACT_TARGET=1 bash run_controls.sh --gui
+```
+
+Open the printed operator URL. Select **Arm** to use the six joint sliders,
+head tilt, and jaw opening separately. To feel contact, connect a controller,
+press a button in the focused browser window, then close the jaws on the
+yellow 40 mm practice block. Keep **Contact rumble** enabled. Fading or stale
+pad data, inactive windows, and unsupported browser actuators stop rumble.
+
+The feedback uses the simulated normal force on the gripper pads. The
+reported current is an estimate from that force, not a measured motor
+current. The contact fixture is fixed for repeatability. None of these
+commands reach the physical rover.

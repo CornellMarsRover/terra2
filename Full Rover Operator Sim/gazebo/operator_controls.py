@@ -13,12 +13,13 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.impl.implementation_singleton import rclpy_implementation
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64
 
 from arm_0610_sdf import ContactProfile
 from compose_model import ARM_JOINTS, COMMANDS, STEER_JOINTS, WHEEL_JOINTS
+from gripper_operator import tool_target
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "operator-station" / "ros_sim"))
 from gateway import make_server, Gateway
@@ -42,6 +43,18 @@ class Controls(Node):
         self.gripper_last_jog = -1e9
         self.gripper_cmd = (self.create_publisher(Float64, "/terra_gz/gripper/travel_m", 5)
                             if gripper_profile else None)
+        self.head_cmd = (self.create_publisher(Float64, "/terra_gz/gripper/head_rad", 5)
+                         if gripper_profile else None)
+        self.jaw_load = None
+        if gripper_profile is not None:
+            from ros_gz_interfaces.msg import Contacts
+            from gripper_load import JawLoadFeedback
+
+            self.jaw_load = JawLoadFeedback()
+            load_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+            for side in ("left", "right"):
+                self.create_subscription(Contacts, f"/terra_gz/gripper/contact/{side}",
+                    lambda msg, side=side: self.jaw_load.update(side, msg, received_at=monotonic()), load_qos)
         self.create_subscription(JointState, "/terra_gz/joints", self.read_joints,
                                  qos_profile_sensor_data)
         self.create_subscription(Odometry, "/terra_gz/odom", self.read_odom,
@@ -110,12 +123,20 @@ class Controls(Node):
                 if now - self.gripper_last_jog > .2:
                     self.sim.grip = grip_feedback
         old_grip = self.sim.grip
+        absolute_grip = False
         for event in events:
-            self.sim.event(event)
+            tool = tool_target(event) if mode == "arm" and grip_feedback is not None else None
+            if tool is None:
+                self.sim.event(event)
+            elif tool[0] == "head":
+                self.head_cmd.publish(Float64(data=tool[1]))
+            else:
+                self.sim.grip = tool[1]
+                absolute_grip = True
         for m, j in zip(self.sim.modules, STEER_JOINTS, strict=True):
             m["angle"] = self.joints[j]
         self.sim.tick(raw, mode, dt)
-        if grip_feedback is not None and self.sim.grip != old_grip:
+        if grip_feedback is not None and (absolute_grip or self.sim.grip != old_grip):
             # Open/close in arm mode, or use explicit arm nudge events.
             self.gripper_last_jog = now
             self.gripper_cmd.publish(Float64(data=lo + (hi - lo) * (1. - self.sim.grip)))
@@ -137,7 +158,16 @@ class Controls(Node):
             self.send(j, target)
         p, o = self.odom.pose.pose.position, self.odom.pose.pose.orientation
         twist = self.odom.twist.twist
+        contact = None
+        if self.jaw_load is not None:
+            sample = self.jaw_load.sample(now)
+            contact = {"valid": bool(sample.has_contact), "force_n": float(max(sample.left_n, sample.right_n)),
+                       "current_a": float(sample.load_current_a), "rumble": float(sample.rumble)}
+        head_rad = self.joints.get("arm_0610_head_tilt", math.nan) if self.gripper_profile else math.nan
         state = {
+            "head_rad": float(head_rad) if math.isfinite(head_rad) else None,
+            "jaw_slide_m": [float(left), float(right)] if grip_feedback is not None else None,
+            "contact": contact,
             "x": p.x, "y": p.y,
             "heading": math.atan2(2*(o.w*o.z + o.x*o.y), 1-2*(o.y*o.y+o.z*o.z)),
             "q": [self.joints[j] for j in ARM_JOINTS],

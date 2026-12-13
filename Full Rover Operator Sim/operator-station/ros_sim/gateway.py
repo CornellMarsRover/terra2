@@ -3,6 +3,7 @@ from collections import deque
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
+from math import hypot
 import re
 from threading import Lock
 from time import monotonic
@@ -64,7 +65,7 @@ class Gateway:
             return result
 
 
-def make_server(gateway, port, dist=None):
+def make_server(gateway, port, dist=None, *, suspension=None):
     dist = dist or Path(__file__).resolve().parents[1] / "dist"
     origin = f"http://127.0.0.1:{port}"
     host = f"127.0.0.1:{port}"
@@ -96,6 +97,10 @@ def make_server(gateway, port, dist=None):
                 with gateway.lock:
                     value = gateway.state
                 return self.answer(200, value)
+            if self.path == "/api/sim/suspension":
+                if suspension is None:
+                    return self.answer(404)
+                return self.answer(200, suspension.state())
             return super().do_GET()
 
         def do_POST(self):
@@ -105,6 +110,25 @@ def make_server(gateway, port, dist=None):
                 length = int(self.headers["Content-Length"])
             except (TypeError, ValueError):
                 return self.answer(411)
+            if self.path == "/api/sim/suspension":
+                if suspension is None:
+                    return self.answer(404)
+                if not 0 < length <= 1024 or self.headers.get_content_type() != "application/json":
+                    return self.answer(400)
+                with gateway.lock:
+                    state = gateway.state
+                twist = state.get("twist")
+                if state.get('backend') != 'gazebo' or not twist:
+                    return self.answer(409, {'error': 'Waiting for fresh Gazebo motion feedback.'})
+                if hypot(*twist[:2]) > .04 or abs(twist[2]) > .10:
+                    return self.answer(409, {"error": "Stop the rover before applying settings."})
+                try:
+                    value = suspension.apply(json.loads(self.rfile.read(length)))
+                except ValueError as error:
+                    return self.answer(400, {"error": str(error)})
+                except RuntimeError as error:
+                    return self.answer(503, {"error": str(error)})
+                return self.answer(200, value)
             if self.path == "/api/sim/input":
                 if not 0 < length <= 8192 or self.headers.get_content_type() != "application/json":
                     return self.answer(400)

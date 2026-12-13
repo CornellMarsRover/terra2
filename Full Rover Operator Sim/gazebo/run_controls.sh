@@ -188,7 +188,7 @@ if $pilot; then
     wait -n "${jobs[@]}"
     exit $?
 fi
-setsid python3 "$here/operator_controls.py" --port "${TERRA_GZ_PORT:-4174}" "${gripper_profile[@]}" &
+setsid python3 "$here/operator_controls.py" --port "${TERRA_GZ_PORT:-4174}" "${gripper_profile[@]}" "${suspension_profile[@]}" &
 jobs+=($!)
 echo "Gazebo operator station at http://127.0.0.1:${TERRA_GZ_PORT:-4174}/?ros=1"
 if [[ "${TERRA_GZ_CONTACT_TARGET:-0}" == 1 ]]; then

@@ -9,6 +9,13 @@ front-left DRV-0686 four-bar linkage from the MATLAB-style workbench, mirrored
 for the other corners. It uses cubic interpolation of eye length versus
 wheel bump and derives motion ratio from the same interpolant.
 
+In the Chrome station, launch with `--mdrs-suspension`, stop the rover,
+and open **Drive → Suspension setup**. Set spring rate (N/mm), preload (mm),
+and compression and rebound damping (N·s/m). **Apply setup** updates all four
+shocks together in Gazebo without restarting. **Restore baseline** returns
+to the launch profile. Changes are session-only; tire properties and travel
+limits still come from the launch profile.
+
 The example is a starting point, not a calibrated ride setting. It includes
 10 N/mm shock spring rate, 19.21 mm preload, 400/650 N·s/m compression/rebound
 damping, and a 190/132 mm shock travel envelope. Positive wheel bump shortens

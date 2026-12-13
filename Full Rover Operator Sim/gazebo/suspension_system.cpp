@@ -2,10 +2,15 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include <gz/msgs/boolean.pb.h>
+#include <gz/msgs/double_v.pb.h>
+#include <gz/transport/Node.hh>
 #include <gz/plugin/Register.hh>
 #include <gz/sim/Joint.hh>
 #include <gz/sim/Model.hh>
@@ -53,6 +58,8 @@ class SuspensionSystem final : public gz::sim::System,
     }
     low = points.front().q;
     high = points.back().q;
+    if (!transport.Advertise("/terra_gz/suspension/tune", &SuspensionSystem::Tune, this))
+      std::cerr << "Terra2 suspension: tuning service unavailable" << std::endl;
     std::cout << "Terra2 suspension: uncalibrated CAD-derived force system loaded"
               << std::endl;
   }
@@ -80,6 +87,17 @@ class SuspensionSystem final : public gz::sim::System,
       }
       ready = true;
     }
+    {
+      std::lock_guard<std::mutex> lock(tuningMutex);
+      if (pending)
+      {
+        k = (*pending)[0];
+        preload = (*pending)[1];
+        compression = (*pending)[2];
+        rebound = (*pending)[3];
+        pending.reset();
+      }
+    }
     for (auto &joint : joints)
     {
       const auto position = joint.Position(ecm), velocity = joint.Velocity(ecm);
@@ -88,6 +106,29 @@ class SuspensionSystem final : public gz::sim::System,
       if (std::isfinite(q) && std::isfinite(speed))
         joint.SetForce(ecm, {-Force(q,speed)});
     }
+  }
+
+  private: bool Tune(const gz::msgs::Double_V &request, gz::msgs::Boolean &reply)
+  {
+    reply.set_data(false);
+    if (request.data_size() != 4)
+      return true;
+    std::array<double,4> next;
+    constexpr std::array<double,4> maxima{100000., .060, 2000., 2000.};
+    for (int i = 0; i < 4; ++i)
+    {
+      next[i] = request.data(i);
+      if (!std::isfinite(next[i]) || next[i] < 0. || next[i] > maxima[i])
+        return true;
+    }
+    if (next[0] == 0.)
+      return true;
+    {
+      std::lock_guard<std::mutex> lock(tuningMutex);
+      pending = next;  // Switch all four coefficients together on the physics thread.
+    }
+    reply.set_data(true);
+    return true;
   }
 
   private: double Force(double q,double speed) const
@@ -112,6 +153,9 @@ class SuspensionSystem final : public gz::sim::System,
   private: double low=0., high=0., k=0., preload=0., compression=0., rebound=0.,
                   extended=0., compressed=0., forceLimit=0.;
   private: bool ready=false;
+  private: std::mutex tuningMutex;
+  private: std::optional<std::array<double,4>> pending;
+  private: gz::transport::Node transport;
 };
 }
 

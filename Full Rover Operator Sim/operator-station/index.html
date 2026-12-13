@@ -11,7 +11,19 @@
   <section id="feed-panel"><h2>Camera feeds</h2><div id="feeds"></div></section>
 </section>
 <aside aria-label="Operator controls">
-  <section id="drive-card"><h2>Swerve drive</h2><dl id="drive-data"><div><dt>Forward</dt><dd id="vx">0.00 m/s</dd></div><div><dt>Left</dt><dd id="vy">0.00 m/s</dd></div><div><dt>Yaw</dt><dd id="yaw">0.0°/s</dd></div></dl><div id="wheels"></div><p class="note">Body-relative translation. Steering follows the measured suspension bearing centers.</p></section>
+  <section id="drive-card"><h2>Swerve drive</h2><dl id="drive-data"><div><dt>Forward</dt><dd id="vx">0.00 m/s</dd></div><div><dt>Left</dt><dd id="vy">0.00 m/s</dd></div><div><dt>Yaw</dt><dd id="yaw">0.0°/s</dd></div></dl><div id="wheels"></div><p class="note">Body-relative translation. Steering follows the measured suspension bearing centers.</p>
+    <details id="suspension-settings" hidden>
+      <summary>Suspension setup</summary>
+      <form id="shock-setup"><fieldset disabled>
+        <label>Spring rate <small>N/mm</small><input name="spring_n_m" aria-label="Spring rate (N/mm)" type="number" min="0.1" max="100" step="any" required data-scale=".001"></label>
+        <label>Preload <small>mm</small><input name="preload_m" aria-label="Preload (mm)" type="number" min="0" max="60" step="any" required data-scale="1000"></label>
+        <label>Compression <small>N·s/m</small><input name="compression_n_s_m" aria-label="Compression (N s/m)" type="number" min="0" max="2000" step="any" required data-scale="1"></label>
+        <label>Rebound <small>N·s/m</small><input name="rebound_n_s_m" aria-label="Rebound (N s/m)" type="number" min="0" max="2000" step="any" required data-scale="1"></label>
+        <div class="shock-actions"><button type="submit">Apply setup</button><button type="submit" value="restore" formnovalidate>Restore baseline</button></div>
+      </fieldset></form>
+      <output class="note" aria-live="polite"></output>
+    </details>
+  </section>
   <section id="arm-card" hidden><h2>Arm controls</h2><div class="split"><button type="button" data-arm="ik" aria-pressed="true">IK · Cartesian</button><button type="button" data-arm="fk" aria-pressed="false">FK · Joints</button></div>
   <div id="ik"><p class="eyebrow">TOOL POSITION · 5 MM PER NUDGE</p><div id="nudges"></div><p class="eyebrow">TOOL TRIM</p><div id="trims"></div></div>
   <div id="fk" hidden>

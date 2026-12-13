@@ -21,6 +21,8 @@ from arm_0610_sdf import ContactProfile
 from compose_model import ARM_JOINTS, COMMANDS, STEER_JOINTS, WHEEL_JOINTS
 from gripper_operator import tool_target
 from suspension_feedback import suspension_state
+from suspension_force import Profile
+from suspension_tuning import SuspensionTuning
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "operator-station" / "ros_sim"))
 from gateway import make_server, Gateway
@@ -189,6 +191,7 @@ def main():
     parser.add_argument("--port", type=int, default=4174)
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--gripper-profile", type=Path)
+    parser.add_argument("--suspension-profile", type=Path)
     args = parser.parse_args()
     if args.pilot and os.environ.get("ROS_DOMAIN_ID") != "181":
         raise SystemExit("Native pilot requires isolated ROS domain 181.")
@@ -197,7 +200,8 @@ def main():
     gateway = Gateway({})
     server = None
     if not args.pilot:
-        server = make_server(gateway, args.port)
+        tuning = SuspensionTuning(Profile.read(args.suspension_profile)) if args.suspension_profile else None
+        server = make_server(gateway, args.port, suspension=tuning)
         Thread(target=server.serve_forever, daemon=True).start()
     rclpy.init()
     profile = ContactProfile.read(args.gripper_profile) if args.gripper_profile else None

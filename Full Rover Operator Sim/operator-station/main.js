@@ -1,5 +1,6 @@
 import {Vector3} from 'three';
 import {rosClient} from './ros_client.js';
+import {suspensionSettings} from './suspension-settings.js';
 import {contactRumble,supportsRumble,validContact} from './contact.js';
 import {buildScene} from './scene.js';
 import mdrs from '../gazebo/terrain/mdrs/practice.json';
@@ -48,6 +49,7 @@ const wheelRows=['Front left','Front right','Rear left','Rear right'].map(name=>
 let view='drive',mode='drive',armView='ik',paused=false;
 if(lite) $('#feed-panel').hidden=true;
 const clear=()=>{keys.clear();controller.stop();ros?.clear();rumble.stop();};
+const editingSetup=suspensionSettings($('#shock-setup'),remote,clear);
 function pickView(next){
   view=next;$('main').dataset.view=next;
   $('#heading').textContent={drive:'Drive station',arm:'Arm station',cameras:'Camera wall'}[next];
@@ -178,7 +180,7 @@ function update(t){
   const pads=[...(navigator.getGamepads?.()??[])].filter(Boolean);
   const pad=pads.find(p=>p.mapping==='standard');
   const fresh=Boolean(ros&&ros.fresh(t));
-  const active=!paused&&!document.hidden&&document.hasFocus()&&(!ros||fresh);
+  const active=!editingSetup()&&!paused&&!document.hidden&&document.hasFocus()&&(!ros||fresh);
   const result=controller.update(pad,active);
   if(mode!==result.mode){mode=result.mode;if(view!=='cameras')pickView(mode);}
   rumble.update(t,pad,state.contact,active&&fresh&&!result.locked&&mode==='arm'&&view==='arm'&&rumbleEnabled.checked);
